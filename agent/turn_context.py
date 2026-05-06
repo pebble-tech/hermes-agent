@@ -794,6 +794,7 @@ _PER_TURN_RESET_STATE: tuple[tuple[str, Any], ...] = (
     ("_thinking_prefill_retries", 0), ("_post_tool_empty_retried", False), ("_handoff_echo_retried", False),
     ("_empty_response_retry_hint", None),
     ("_edge_page_fast_retry_used", False),
+    ("_last_tool_calls_all_end_turn", False),
     ("_last_content_with_tools", None), ("_last_content_tools_all_housekeeping", False),
     ("_reused_response_text", None),
     # Answer text no display showed (``_retire_unshown_answer``): an interrupted turn leaves its own behind.
