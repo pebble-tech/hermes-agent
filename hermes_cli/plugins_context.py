@@ -304,6 +304,7 @@ class PluginContext(PluginCapabilityCtxMixin, PluginIdleTaskCtxMixin):
         check_fn: Callable | None = None, requires_env: list | None = None, is_async: bool = False,
         description: str = "", emoji: str = "", override: bool = False,
         default_platforms: tuple[str, ...] | list[str] = (),
+        end_turn: bool = False,
     ) -> Optional[PluginRegistration]:
         """Register a tool in the global registry and track it as plugin-provided. ``default_platforms``
         names the platforms the tool's toolset is on for until the user saves a choice in ``hermes tools``
@@ -331,6 +332,7 @@ class PluginContext(PluginCapabilityCtxMixin, PluginIdleTaskCtxMixin):
             name=name, toolset=toolset, schema=schema, handler=handler, check_fn=check_fn,
             requires_env=requires_env, is_async=is_async, description=description, emoji=emoji,
             override=override, scope=scope, default_platforms=default_platforms,
+            end_turn=end_turn,
         )
         registered = registry.snapshot_registration(name, scope=scope)
         handle = None
