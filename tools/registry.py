@@ -183,6 +183,7 @@ class ToolEntry:
     search_hint: str = ""
     strict_args: bool = False
     validate_args: Callable[[dict], None] | None = None
+    end_turn: bool = False
 
 
 class _PluginOverridePolicy:
@@ -786,7 +787,8 @@ class ToolRegistry:
         scope: Optional[str] = None, execution_timeout: float | None = None,
         compat_args: Iterable[str] = (), self_checked_args: Iterable[str] = (),
         deadline_floor: Callable | None = None, default_platforms: Iterable[str] = (),
-        search_hint: str = "", strict_args: bool = False, validate_args: Callable[[dict], None] | None = None):
+        search_hint: str = "", strict_args: bool = False, validate_args: Callable[[dict], None] | None = None,
+        end_turn: bool = False):
         """Register a tool (called at import time by each tool file). ``override=True`` is an
         explicit opt-in for plugins replacing a built-in implementation (e.g. a headed-Chrome
         browser backend); without it, cross-toolset shadowing is rejected."""
@@ -855,7 +857,8 @@ class ToolRegistry:
                 self_checked_args=frozenset(self_checked_args),
                 search_hint=search_hint, deadline_floor=deadline_floor, strict_args=strict_args,
                 validate_args=validate_args,
-                default_platforms=frozenset(map(str, default_platforms)))
+                default_platforms=frozenset(map(str, default_platforms)),
+                end_turn=end_turn)
             self._generation += 1
 
     def deregister(self, name: str, *, scope: Optional[str] = None) -> None:
@@ -1100,6 +1103,11 @@ class ToolRegistry:
 
     def get_toolset_for_tool(self, name: str) -> Optional[str]:
         return self._attr(name, "toolset")
+
+    def is_end_turn(self, name: str) -> bool:
+        """Return True when the tool may legitimately finish the turn."""
+        entry = self.get_entry(name)
+        return bool(entry.end_turn) if entry else False
 
     def get_emoji(self, name: str, default: str = "⚡") -> str:
         """Return the emoji for a tool, or *default* if unset."""
