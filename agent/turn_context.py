@@ -788,6 +788,7 @@ _PER_TURN_RESET_STATE: tuple[tuple[str, Any], ...] = (
     ("_reused_response_text", None),
     # Answer text no display showed (``_retire_unshown_answer``): an interrupted turn leaves its own behind.
     ("_unshown_answer_parts", None), ("_dropped_answer", None),
+    ("_undelivered_tool_call_content", None), ("_undelivered_tool_call_content_nudged", False),
     ("_mute_post_response", False), ("_unicode_sanitization_passes", 0),
     ("_tool_guardrail_halt_decision", None),
     ("_harness_metrics_turn", None),
@@ -1881,6 +1882,7 @@ def project_request_rows(
         # Strip length-continuation marks; some transports keep underscore keys.
         api_msg.pop("_length_continuation_fragment", None)
         api_msg.pop("_length_continuation_nudge", None)
+        api_msg.pop("_undelivered_interim_synthetic", None)
         if root is not None and idx > root and msg.get("role") == "user" and _str_attr(agent, "api_mode") == "codex_responses":
             api_msg["_turn_continuation"] = True
         if _str_attr(agent, "api_mode") == "codex_responses":  # request-local: merges carry it, native retention reads it
