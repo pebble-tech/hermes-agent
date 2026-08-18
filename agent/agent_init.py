@@ -1369,6 +1369,7 @@ def _parse_compression_config(agent, _agent_cfg) -> CompressionSettings:
         codex_responses_compact_threshold=compact_threshold,
         idle_compact_after_seconds=max(0, int(cfg.get("idle_compact_after_seconds", 0))),  # 0 disables idle compaction
         prepare_ahead=is_truthy_value(cfg.get("prepare_ahead"), default=True),
+        summary_instructions=cfg.get("summary_instructions", ""),
     )
 
 
@@ -1771,6 +1772,8 @@ def _build_context_engine(agent, _agent_cfg, cs, _custom_providers, _effective_c
     if cs.prepare_ahead and isinstance(_cc, ContextCompressor):
         from agent.compaction.modes.prepared import PreparedCompaction
         _cc.prepared_compaction = PreparedCompaction()
+    if _cc is not None and hasattr(_cc, "summary_instructions"):
+        _cc.summary_instructions = cs.summary_instructions
     agent.compression_checkpoint_required = cs.checkpoint_required
     from agent.compaction.persistence.store import _warn_checkpoint_required_without_capable_provider
     _warn_checkpoint_required_without_capable_provider(agent)
