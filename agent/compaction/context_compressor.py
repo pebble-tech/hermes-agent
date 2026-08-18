@@ -948,11 +948,15 @@ class ContextCompressor(
         proactive_prune_tokens: int = 0, proactive_prune_min_result_chars: int = 8000,
         proactive_prune_min_reclaim_tokens: int = 4096, min_tail_user_messages: int = 1, tail_mode: str = "lean",
         custom_providers: list | None = None,
+        summary_instructions: str = "",
     ):
         self.model, self.base_url, self.api_key, self.provider, self.api_mode = model, base_url, api_key, provider, api_mode
         # Per-model context_length overrides live in custom_providers; without them deferred
         # resolution falls back to the hardcoded family catalog (#83324).
         self.custom_providers = custom_providers or None
+        # Optional summarizer outcome instructions (compression.summary_instructions).
+        # Empty / whitespace / non-string = unset (structured compact template).
+        self.summary_instructions = summary_instructions
         # Not resolved yet: apply_config() keeps the base percent until the window is known.
         self._resolved_context_length: int | None = None
         self._window_resolvable = True

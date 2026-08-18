@@ -1402,11 +1402,22 @@ This compaction should PRIORITISE preserving all information related to the focu
             )
         return ""
 
-    @classmethod
-    def _summary_template_sections(cls, _section: dict[str, str], summary_budget: int, _session_log_section: str) -> str:
+    def _effective_summary_instructions(self) -> str:
+        """Return configured summarizer guidance, or "" when unset.
+
+        Empty string, whitespace-only, None, and non-string values all mean
+        unset so the default Be CONCRETE sentence stays in place. The value
+        is returned verbatim (no interpolation) when set.
+        """
+        raw = getattr(self, "summary_instructions", "")
+        if not isinstance(raw, str) or not raw.strip():
+            return ""
+        return raw
+
+    def _summary_template_sections(self, _section: dict[str, str], summary_budget: int, _session_log_section: str) -> str:
         """The ``## ...`` section template shared by the fresh and iterative-update prompts."""
-        _temporal_anchoring_rule = cls._temporal_anchoring_rule()
-        return f"""{HISTORICAL_TASK_HEADING}
+        _temporal_anchoring_rule = self._temporal_anchoring_rule()
+        _template_sections = f"""{HISTORICAL_TASK_HEADING}
 {_section["historical_task"]}
 
 ## Goal
@@ -1458,9 +1469,24 @@ repeat each one verbatim here — copy the exact text, do NOT paraphrase, summar
 or describe them. These markers tell the agent which skills must be reloaded before
 use. If none appear, omit this section entirely.]
 
-Target ~{summary_budget} tokens. Be CONCRETE — include file paths, command outputs, error messages, line numbers, and specific values. Avoid vague descriptions like "made some changes" — say exactly what changed.
+Target ~{summary_budget} tokens. """
+        _custom_instructions = self._effective_summary_instructions()
+        _concrete_sentence = (
+            _custom_instructions
+            if _custom_instructions
+            else (
+                "Be CONCRETE — include file paths, command outputs, error messages, "
+                "line numbers, and specific values. Avoid vague descriptions like "
+                '"made some changes" — say exactly what changed.'
+            )
+        )
+        return (
+            _template_sections
+            + _concrete_sentence
+            + f"""
 {_temporal_anchoring_rule}
 Write only the summary body. Do not include any preamble or prefix."""
+        )
 
     def _record_terminal_summary_failure(self, kind: _SummaryFailureKind, access_error: bool) -> None:
         """Set the terminal-failure flag after fallback exhaustion so compress() aborts preserving history."""
