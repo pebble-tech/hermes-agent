@@ -588,6 +588,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # A prune only commits when it reclaims at least this many tokens, then waits for a
         # trigger-sized runway to regrow before rearming. 0 = no minimum-savings gate.
         "proactive_prune_min_reclaim_tokens": 4096,
+        "summary_instructions": "",   # when set, replaces the batch summarizer's
+                                      # "Be CONCRETE ..." sentence. Empty / whitespace /
+                                      # non-string = current Hermes text. Inserted
+                                      # verbatim (no interpolation).
         # Gateway session-hygiene force-compress threshold, by message count.
         "hygiene_hard_message_limit": 5000,
         # Max seconds the gateway waits for pre-agent hygiene compression WITHOUT forward progress.
