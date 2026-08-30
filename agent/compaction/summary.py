@@ -1346,7 +1346,11 @@ Summary generation was unavailable, so this is a best-effort deterministic fallb
         _session_log_section = ""
         if self.tail_mode == "lean":
             _session_log_section = _LEAN_SESSION_LOG_SECTION.format(log_budget=summary_budget // 3)
-        _template_sections = self._summary_template_sections(_section, summary_budget, _session_log_section)
+        _custom_instructions = self._effective_summary_instructions()
+        if _custom_instructions:
+            _outcome_instructions = _custom_instructions + self._temporal_anchoring_rule()
+        else:
+            _outcome_instructions = self._summary_template_sections(_section, summary_budget, _session_log_section)
         if self._previous_summary:
             # Iterative update. Bound the previous summary to its share: a rehydrated handoff can be huge,
             # and the turns were bounded to what it leaves of the one input cap.
@@ -1356,26 +1360,42 @@ Summary generation was unavailable, so this is a best-effort deterministic fallb
                 " The anchor index, the quoted user messages and the context-recovery note are attached by code after "
                 "your reply, carried over from the previous summary: do not write them."
             ) if self.tail_mode == "lean" else ""
-            instructions = f"""{_summarizer_preamble}
+            if _custom_instructions:
+                instructions = f"""{_summarizer_preamble}
+
+You are updating a context compaction summary. A previous compaction produced the summary below. New conversation turns have occurred since then and need to be incorporated.{_code_built_note}
+
+Update the previous summary using these rules:
+
+{_outcome_instructions}"""
+            else:
+                instructions = f"""{_summarizer_preamble}
 
 You are updating a context compaction summary. A previous compaction produced the summary below. New conversation turns have occurred since then and need to be incorporated.
 
 Update the summary using this exact structure. Keep the information that is still relevant and condense older detail instead of copying it: the updated summary, previous content included, should stay near the target below, and the previous summary is not a floor. ADD new completed actions to the numbered list (continue numbering). Move items from "In Progress" to "Completed Actions" when done. Move answered questions to "Resolved Questions". Update "Active State" to reflect current state. Drop information that is obsolete. CRITICAL: Update "{HISTORICAL_TASK_HEADING}" to reflect the user's most recent unfulfilled input — this includes any question, decision request, or discussion turn that the assistant has not yet answered. Only write "None" if the last exchange was fully resolved.{_code_built_note}
 
-{_template_sections}"""
+{_outcome_instructions}"""
             source_material = f"""PREVIOUS SUMMARY:
 {_bounded_previous_summary}
 
 NEW TURNS TO INCORPORATE:
 {content_to_summarize}{_memory_section}"""
         else:
-            instructions = f"""{_summarizer_preamble}
+            if _custom_instructions:
+                instructions = f"""{_summarizer_preamble}
+
+Create a structured checkpoint summary for the conversation after earlier turns are compacted. The summary should preserve enough detail for continuity without re-reading the original turns.
+
+{_outcome_instructions}"""
+            else:
+                instructions = f"""{_summarizer_preamble}
 
 Create a structured checkpoint summary for the conversation after earlier turns are compacted. The summary should preserve enough detail for continuity without re-reading the original turns.
 
 Use this exact structure:
 
-{_template_sections}"""
+{_outcome_instructions}"""
             source_material = f"""TURNS TO SUMMARIZE:
 {content_to_summarize}{_memory_section}"""
 
@@ -1406,18 +1426,20 @@ This compaction should PRIORITISE preserving all information related to the focu
         """Return configured summarizer guidance, or "" when unset.
 
         Empty string, whitespace-only, None, and non-string values all mean
-        unset so the default Be CONCRETE sentence stays in place. The value
-        is returned verbatim (no interpolation) when set.
+        unset so the default structured compact template stays in place. The
+        value is returned verbatim (no interpolation) when set and replaces
+        the entire batch template.
         """
         raw = getattr(self, "summary_instructions", "")
         if not isinstance(raw, str) or not raw.strip():
             return ""
         return raw
 
-    def _summary_template_sections(self, _section: dict[str, str], summary_budget: int, _session_log_section: str) -> str:
+    @classmethod
+    def _summary_template_sections(cls, _section: dict[str, str], summary_budget: int, _session_log_section: str) -> str:
         """The ``## ...`` section template shared by the fresh and iterative-update prompts."""
-        _temporal_anchoring_rule = self._temporal_anchoring_rule()
-        _template_sections = f"""{HISTORICAL_TASK_HEADING}
+        _temporal_anchoring_rule = cls._temporal_anchoring_rule()
+        return f"""{HISTORICAL_TASK_HEADING}
 {_section["historical_task"]}
 
 ## Goal
@@ -1469,24 +1491,9 @@ repeat each one verbatim here — copy the exact text, do NOT paraphrase, summar
 or describe them. These markers tell the agent which skills must be reloaded before
 use. If none appear, omit this section entirely.]
 
-Target ~{summary_budget} tokens. """
-        _custom_instructions = self._effective_summary_instructions()
-        _concrete_sentence = (
-            _custom_instructions
-            if _custom_instructions
-            else (
-                "Be CONCRETE — include file paths, command outputs, error messages, "
-                "line numbers, and specific values. Avoid vague descriptions like "
-                '"made some changes" — say exactly what changed.'
-            )
-        )
-        return (
-            _template_sections
-            + _concrete_sentence
-            + f"""
+Target ~{summary_budget} tokens. Be CONCRETE — include file paths, command outputs, error messages, line numbers, and specific values. Avoid vague descriptions like "made some changes" — say exactly what changed.
 {_temporal_anchoring_rule}
 Write only the summary body. Do not include any preamble or prefix."""
-        )
 
     def _record_terminal_summary_failure(self, kind: _SummaryFailureKind, access_error: bool) -> None:
         """Set the terminal-failure flag after fallback exhaustion so compress() aborts preserving history."""
