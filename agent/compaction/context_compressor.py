@@ -955,7 +955,6 @@ class ContextCompressor(
         # resolution falls back to the hardcoded family catalog (#83324).
         self.custom_providers = custom_providers or None
         # Optional summarizer outcome instructions (compression.summary_instructions).
-        # Empty / whitespace / non-string = unset (structured compact template).
         self.summary_instructions = summary_instructions
         # Not resolved yet: apply_config() keeps the base percent until the window is known.
         self._resolved_context_length: int | None = None
