@@ -876,10 +876,10 @@ compression:
   # prune. Default 4096.
   proactive_prune_min_reclaim_tokens: 4096
 
-  # Optional extra instructions for the compression summarizer (default: empty).
-  # Empty / whitespace / null keeps the default Hermes "Be CONCRETE" sentence.
-  # When set, that sentence is replaced on batch compact. Inserted verbatim
-  # (braces are not interpolated).
+  # Optional outcome instructions for the compression summarizer (default: empty).
+  # Empty / whitespace / null keeps the default Hermes structured compact
+  # template. When set, that template is replaced on batch compact. Inserted
+  # verbatim (braces are not interpolated).
   # summary_instructions: |
   #   Preserve ticket IDs, file paths, and exact error text.
   #   Omit promotional offers and prices.
