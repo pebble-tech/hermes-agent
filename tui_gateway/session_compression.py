@@ -212,6 +212,8 @@ def _apply_live_compression_config(agent: Any, cfg: dict | None) -> None:
         return
     cc.apply_config(**_live_compressor_knobs(agent, compression, thresholds))
     _sync_live_context_length_pin(agent, cfg, cc)
+    raw_instructions = compression.get("summary_instructions", "")
+    cc.summary_instructions = raw_instructions if isinstance(raw_instructions, str) else ""
 
 
 def _live_compressor_knobs(agent: Any, compression: dict, thresholds: dict[str, float]) -> dict[str, Any]:
