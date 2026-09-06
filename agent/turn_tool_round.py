@@ -186,7 +186,6 @@ def run_tool_round(
             and _looks_like_material_interim_content(clean_turn_content)
         ):
             agent._undelivered_tool_call_content = clean_turn_content
-            agent._undelivered_tool_call_content_nudged = False
     from agent.title_generator import note_title_progress
     note_title_progress(agent, messages, assistant_msg)
 
