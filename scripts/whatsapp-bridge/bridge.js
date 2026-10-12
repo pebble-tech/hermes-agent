@@ -42,6 +42,7 @@ import {
   buildPollPayload,
   createReconnectScheduler,
   createVersionResolver,
+  fetchWppconnectWaVersion,
   installConsoleStamps,
   buildLocationPayload,
   buildTextSendPayload,
@@ -434,8 +435,12 @@ const scheduleReconnect = createReconnectScheduler(() => startSocket());
 // single-resolver behaviour (#88516).
 const fetchLatestWaWebVersion =
   baileys.fetchLatestWaWebVersion || baileys.default?.fetchLatestWaWebVersion || null;
+// Pairing against a stale build can only loop on 405 with no QR, so pair-only
+// mode stops with one actionable error instead; a linked bridge keeps the
+// stale build as a last resort and its reconnect loop re-resolves later.
 const getWAVersion = createVersionResolver(fetchLatestBaileysVersion, {
-  fallbackFetchVersionFn: fetchLatestWaWebVersion,
+  fallbackFetchVersionFns: [fetchLatestWaWebVersion, () => fetchWppconnectWaVersion()],
+  requireCurrent: PAIR_ONLY,
 });
 
 async function confirmPasskeyCode(code, signal) {
