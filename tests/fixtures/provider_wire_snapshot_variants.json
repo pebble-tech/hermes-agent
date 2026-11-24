@@ -5720,7 +5720,7 @@
     }
    ],
    "model": "glm-5.2",
-   "reasoning_effort": "high",
+   "reasoning_effort": "low",
    "timeout": 1800.0,
    "tools": [
     {
@@ -5781,7 +5781,7 @@
     }
    ],
    "model": "glm-5.2",
-   "reasoning_effort": "high",
+   "reasoning_effort": "low",
    "timeout": 1800.0,
    "tools": [
     {
@@ -6024,7 +6024,7 @@
     }
    ],
    "model": "glm-5.2",
-   "reasoning_effort": "max",
+   "reasoning_effort": "xhigh",
    "timeout": 1800.0,
    "tools": [
     {
@@ -6092,6 +6092,7 @@
     }
    ],
    "model": "mimo-v2.5-pro",
+   "reasoning_effort": "high",
    "timeout": 1800.0,
    "tools": [
     {
@@ -6154,6 +6155,7 @@
     }
    ],
    "model": "mimo-v2.5-pro",
+   "reasoning_effort": "low",
    "timeout": 1800.0,
    "tools": [
     {
@@ -6216,6 +6218,7 @@
     }
    ],
    "model": "mimo-v2.5-pro",
+   "reasoning_effort": "minimal",
    "timeout": 1800.0,
    "tools": [
     {
@@ -6279,6 +6282,7 @@
     }
    ],
    "model": "mimo-v2.5-pro",
+   "reasoning_effort": "none",
    "timeout": 1800.0,
    "tools": [
     {
@@ -6341,6 +6345,7 @@
     }
    ],
    "model": "mimo-v2.5-pro",
+   "reasoning_effort": "none",
    "timeout": 1800.0,
    "tools": [
     {
@@ -6466,6 +6471,7 @@
     }
    ],
    "model": "mimo-v2.5-pro",
+   "reasoning_effort": "xhigh",
    "timeout": 1800.0,
    "tools": [
     {
