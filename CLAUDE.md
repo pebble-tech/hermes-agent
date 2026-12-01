@@ -1,6 +1,8 @@
 # Fork guidance (pebble-tech/hermes-agent)
 
-This file is fork-only; upstream has no CLAUDE.md. `AGENTS.md` is upstream's and stays unedited, so fork rules live in `FORK.md`:
+This file is fork-only; upstream has no CLAUDE.md. Claude Code stops reading `AGENTS.md` on its own once a CLAUDE.md exists, so both are imported here. `AGENTS.md` is upstream's and stays unedited; fork rules live in `FORK.md`.
+
+@AGENTS.md
 
 @FORK.md
 
