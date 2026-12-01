@@ -806,11 +806,19 @@ export function createVersionResolver(fetchVersionFn, {
     if (requireCurrent) {
       throw new Error(
         'Could not fetch current WhatsApp Web version. Check that this machine can reach '
-        + 'web.whatsapp.com, wppconnect.io and raw.githubusercontent.com, then try pairing again in a few minutes.',
+        + 'web.whatsapp.com and wppconnect.io, then try pairing again in a few minutes.',
       );
     }
     return staleVersion;
   };
+}
+
+function compareWaVersions(a, b) {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (Number(a[i]) || 0) - (Number(b[i]) || 0);
+    if (d) return d;
+  }
+  return 0;
 }
 
 /**
@@ -820,14 +828,6 @@ export function createVersionResolver(fetchVersionFn, {
  * 2026-12-01. Marked stale, it never replaces a cached live build, and pair-only
  * mode stops with its actionable error instead of pairing against it.
  */
-function compareWaVersions(a, b) {
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    const d = (Number(a[i]) || 0) - (Number(b[i]) || 0);
-    if (d) return d;
-  }
-  return 0;
-}
-
 export function asLastResortVersion(fetchVersionFn) {
   return async () => ({ ...(await fetchVersionFn()), isLatest: false });
 }
