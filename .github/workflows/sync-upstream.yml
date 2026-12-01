@@ -92,10 +92,11 @@ name: Sync upstream
 #
 #   fix/whatsapp-current-wa-version → the WhatsApp bridge asks web.whatsapp.com
 #   for its build first, then the wppconnect tracker, then Baileys' list. Carries
-#   upstream #136853 (Dhruv7201, teknium1; open) plus one fork commit for the
-#   order: on 2026-12-01 Baileys' list answered isLatest with a build WhatsApp
-#   refused (405), which #136853 alone does not catch. Drop the two #136853
-#   commits when upstream merges it; keep ours until upstream orders the same.
+#   upstream #136853 (Dhruv7201, teknium1; open) plus two fork commits: the
+#   order, and Baileys' list kept as a last resort only. On 2026-12-01 that list
+#   answered isLatest with a build WhatsApp refused (405), which #136853 alone
+#   does not catch. Drop the two #136853 commits when upstream merges it; keep
+#   ours until upstream handles the same case.
 #
 #   #18413 OpenCode auxiliary /v1 strip (was fix/auxiliary-opencode-strip-
 #   trailing-v1) closed without merge — shared Anthropic client strips
