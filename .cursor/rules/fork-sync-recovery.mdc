@@ -18,3 +18,5 @@ Before fixing sync failures:
 2. Follow [.cursor/skills/recover-fork-sync/SKILL.md](../skills/recover-fork-sync/SKILL.md)
 
 Fix **source branches** (`ops-overlay`, `FEATURE_BRANCHES` entries). Never patch integration `main` — the sync workflow rebuilds it.
+
+On a personal machine, run only focused tests and the carry's own test files. Never run `carry_test_gate.py` or a full suite there: the sync runs the gate in CI (see the skill's "Where to run it").
