@@ -90,13 +90,10 @@ name: Sync upstream
 #   feat/web-search-depth → optional Exa search knobs and web_search depth
 #   (fork #90, #92). Upstream PRs not opened.
 #
-#   fix/whatsapp-current-wa-version → the WhatsApp bridge asks web.whatsapp.com
-#   for its build first, then the wppconnect tracker, then Baileys' list. Carries
-#   upstream #136853 (Dhruv7201, teknium1; open) plus two fork commits: the
-#   order, and Baileys' list kept as a last resort only. On 2026-12-01 that list
-#   answered isLatest with a build WhatsApp refused (405), which #136853 alone
-#   does not catch. Drop the two #136853 commits when upstream merges it; keep
-#   ours until upstream handles the same case.
+#   fix/whatsapp-current-wa-version (upstream #136853 + fork source order)
+#   added 2026-12-01 and dropped the same day: upstream 0f30988f2b asks Baileys'
+#   list and web.whatsapp.com together and uses the highest build, which fixes
+#   the 405 outage. Branch kept on origin as a rollback.
 #
 #   #18413 OpenCode auxiliary /v1 strip (was fix/auxiliary-opencode-strip-
 #   trailing-v1) closed without merge — shared Anthropic client strips
@@ -198,8 +195,7 @@ env:
   #   (optional web_search depth quick | standard | deep, capped by
   #   web.max_depth, default standard). Listing the tip carries both; do not
   #   also list feat/exa-3-provider-knobs.
-  # - carry/fix/whatsapp-current-wa-version is independent (upstream #136853 + fork order fix).
-  FEATURE_BRANCHES: "carry/fix/busy-path-pre-gateway-dispatch-upstream carry/feature/end-turn-tool-contract-upstream carry/fix/undelivered-tool-call-content carry/fix/telegram-forum-topic-reply-anchor carry/feat/compression-summary-instructions carry/feat/telegram-plugin-callback-handlers carry/fix/opencode-go-reasoning-effort-coverage carry/fix/cancelled-turn-interrupts-agent carry/feat/web-search-depth carry/fix/whatsapp-current-wa-version"
+  FEATURE_BRANCHES: "carry/fix/busy-path-pre-gateway-dispatch-upstream carry/feature/end-turn-tool-contract-upstream carry/fix/undelivered-tool-call-content carry/fix/telegram-forum-topic-reply-anchor carry/feat/compression-summary-instructions carry/feat/telegram-plugin-callback-handlers carry/fix/opencode-go-reasoning-effort-coverage carry/fix/cancelled-turn-interrupts-agent carry/feat/web-search-depth"
   PLUGIN_REPO: pebble-tech/hermes-plugin-gateway-policy
   # Workflows allowed to run on this fork. Two mechanisms use this list:
   # - Strip: the rebuild step removes every other workflow file from integration
