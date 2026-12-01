@@ -357,7 +357,7 @@ def inner(args) -> int:
     shutil.rmtree(out / "uv-cache")
     log("uv-cache: not shipped")
 
-    # Deviation 3: the WhatsApp bridge, which the snapshot excludes with scripts/.
+    # Deviation 3: the WhatsApp bridge with its node_modules; the snapshot ships its source only.
     stage_bridge(source, out, sha)
     return 0
 
@@ -374,7 +374,11 @@ def stage_bridge(source: Path, out: Path, sha: str) -> None:
 
     bridge = out / "hermes-agent" / BRIDGE
     if bridge.exists():
-        raise SystemExit(f"{bridge} already exists; the snapshot exclusions changed")
+        # Upstream's snapshot archives the bridge source back in (scripts/bundles/payload.py
+        # SNAPSHOT_RUNTIME_TREES) but not its dependencies. Restage it from the pinned commit below.
+        if (bridge / "node_modules").exists():
+            raise SystemExit(f"{bridge} already has node_modules; upstream now ships the bridge deps")
+        shutil.rmtree(bridge)
     bridge.mkdir(parents=True)
     archive = subprocess.run(["git", "archive", "--format=tar", sha, "--", BRIDGE],
                              cwd=source, check=True, capture_output=True).stdout
