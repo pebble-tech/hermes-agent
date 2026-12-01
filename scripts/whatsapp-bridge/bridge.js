@@ -438,8 +438,15 @@ const fetchLatestWaWebVersion =
 // Pairing against a stale build can only loop on 405 with no QR, so pair-only
 // mode stops with one actionable error instead; a linked bridge keeps the
 // stale build as a last resort and its reconnect loop re-resolves later.
-const getWAVersion = createVersionResolver(fetchLatestBaileysVersion, {
-  fallbackFetchVersionFns: [fetchLatestWaWebVersion, () => fetchWppconnectWaVersion()],
+//
+// Fork: the live build goes first and Baileys' list last. On 2026-12-01
+// WhatsApp raised its minimum build while Baileys' list on GitHub still
+// answered isLatest: true with a build WhatsApp refuses (405), so a stale
+// answer from that list cannot be detected. createVersionResolver drops a
+// missing fetcher, so an older Baileys without fetchLatestWaWebVersion starts
+// at the tracker.
+const getWAVersion = createVersionResolver(fetchLatestWaWebVersion, {
+  fallbackFetchVersionFns: [() => fetchWppconnectWaVersion(), fetchLatestBaileysVersion],
   requireCurrent: PAIR_ONLY,
 });
 
