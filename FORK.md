@@ -2,7 +2,7 @@
 
 Fork of [NousResearch/hermes-agent](https://github.com/NousResearch/hermes-agent) used as the deploy target for [pebble-tech/nudge-hermes-agents](https://github.com/pebble-tech/nudge-hermes-agents) customer VPSes. `main` is a runtime-ready integration branch — clone it and it works.
 
-> **As of 2026-11-24:** open upstream PRs: [#16489](https://github.com/NousResearch/hermes-agent/pull/16489) (busy-path `pre_gateway_dispatch`), [#61538](https://github.com/NousResearch/hermes-agent/pull/61538) (Telegram forum topic quote-reply) and [#137187](https://github.com/NousResearch/hermes-agent/pull/137187) (cancelled turn interrupts the agent). [#20713](https://github.com/NousResearch/hermes-agent/pull/20713), [#53544](https://github.com/NousResearch/hermes-agent/pull/53544), [#89399](https://github.com/NousResearch/hermes-agent/pull/89399), [#96053](https://github.com/NousResearch/hermes-agent/pull/96053) and [#126103](https://github.com/NousResearch/hermes-agent/pull/126103) were closed upstream on 2026-10-12; their branches are still carried as fork-only patches, as is `feat/web-search-depth`. [#24853](https://github.com/NousResearch/hermes-agent/pull/24853) (diagnostic status) and `fix/gateway-log-no-message-text` were dropped on 2026-11-24 because upstream covers both. Otherwise `main = upstream/main + ops-overlay + cherry-picked carry/* branches`.
+> **As of 2026-11-24:** open upstream PRs: [#16489](https://github.com/NousResearch/hermes-agent/pull/16489) (busy-path `pre_gateway_dispatch`), [#61538](https://github.com/NousResearch/hermes-agent/pull/61538) (Telegram forum topic quote-reply) and [#137187](https://github.com/NousResearch/hermes-agent/pull/137187) (cancelled turn interrupts the agent). [#20713](https://github.com/NousResearch/hermes-agent/pull/20713), [#53544](https://github.com/NousResearch/hermes-agent/pull/53544), [#89399](https://github.com/NousResearch/hermes-agent/pull/89399), [#96053](https://github.com/NousResearch/hermes-agent/pull/96053) and [#126103](https://github.com/NousResearch/hermes-agent/pull/126103) were closed upstream on 2026-10-12; their branches are still carried as fork-only patches, as is `feat/web-search-depth`. `carry/feat/web-search-depth` leaves `tests/fixtures/prompt_surface/surfaces.json` as upstream has it, because that generated file conflicted on most syncs; `tests/ci/test_prompt_surface.py` therefore fails on fork `main` by design (the carry test gate does not run `tests/ci`). Do not regenerate it on the carry. [#24853](https://github.com/NousResearch/hermes-agent/pull/24853) (diagnostic status) and `fix/gateway-log-no-message-text` were dropped on 2026-11-24 because upstream covers both. Otherwise `main = upstream/main + ops-overlay + cherry-picked carry/* branches`.
 
 ## Branches
 
@@ -19,7 +19,7 @@ Other branches and tags are inherited from the initial fork and are **not** main
 
 A patch the fork carries and a patch offered upstream are separate branches, so fork upkeep never moves an upstream PR (each push re-runs Nous CI and resets maintainer approval) and fork-only changes never leak into one.
 
-- **`carry/<name>`** is what `main` is built from. The sync rebases it in the runner and never pushes it. On a conflict, the recovery agent or a human rebases it, runs the carry tests (focused tests, the carry's own test files, the carry test gate) and only then force-pushes it.
+- **`carry/<name>`** is what `main` is built from. The sync rebases it in the runner and never pushes it. On a conflict, the recovery agent or a human rebases it, runs the carry tests (focused tests, the carry's own test files, and the carry test gate on a cloud agent or CI runner only, never on a personal machine) and only then force-pushes it.
 - **PR branches** (the open PRs' existing heads, such as `fix/busy-path-pre-gateway-dispatch-upstream`, and every `pr/<name>`) are human-only. A ruleset lets only repository and org admins push them. It blocks the Cursor recovery App (`cursor[bot]`), but not the sync: `SYNC_PUSH_TOKEN` is Kong's admin PAT, which bypasses the ruleset, so the sync stays off PR branches only because its code pushes just `ops-overlay` and `main`. A Kong token in the Cursor agent's `GH_TOKEN` would bypass it too. Follow-up: a non-admin machine-user PAT for `SYNC_PUSH_TOKEN`. Refresh one only on purpose (a maintainer asks, or an upstream fix needs it) by cherry-picking the non-`[fork-only]` commits from `carry/<name>` in one push.
 - **Fork-only tweaks** go on `ops-overlay`, or as commits titled `[fork-only] ...` at the tip of `carry/<name>`. Never on a PR branch.
 - **New upstream PRs** come from `pr/<name>`, cut from `carry/<name>` with the `[fork-only]` commits dropped.
@@ -62,7 +62,9 @@ A failure stops the run before anything is pushed, and the sync-failure issue na
 
 The four focused tests (step 7) still run; they fail on any failure, upstream's included, because they cover contracts our plugins depend on: the `pre_gateway_dispatch` hook firing, WhatsApp session keying, plugin manifests loading. Upstream workflows stay in the tree on `ops-overlay` (so rebases stay clean) and are removed from rebuilt `main` (step 5); the sync also disables them in the Actions settings (step 11) on every other branch, so they do not schedule or open autofix PRs on this fork. Enabling one by hand is undone on the next sync unless it is in `WORKFLOW_ALLOWLIST`.
 
-To run the gate locally on a rebuilt `main`:
+Run the gate only on a cloud agent or CI runner (the Cursor automation's VM is one). Never run it on someone's own laptop or desktop: it runs every gateway and agent test file twice, one pytest process each, and took 3.5 hours at full CPU on a Mac on 2026-12-01. There, run only the focused tests and the carry's own test files, then push: the sync runs the gate before anything reaches `main`, so a carry that breaks it is caught there.
+
+To run the gate on a rebuilt `main` (cloud agent or CI runner):
 
 ```bash
 git worktree add --detach ../upstream-base upstream/main      # the same base the build used
@@ -100,8 +102,8 @@ python -m pytest tests/gateway/test_pre_gateway_dispatch.py \
                  tests/gateway/test_session.py \
                  tests/gateway/test_telegram_send_reply_markup.py \
                  tests/hermes_cli/test_plugins.py -q
-# For a carry, also run the carry test gate on a local rebuild of main
-# (see "The carry test gate"); a fix that makes it pass by taking upstream's
+# For a carry on a cloud agent, also run the carry test gate on a rebuild of
+# main (see "The carry test gate"; never on a personal machine); a fix that makes it pass by taking upstream's
 # side of a conflict is how the 12-15 Nov breaks shipped. If a test fails or
 # upstream refactored the area or merged an equivalent fix, do not push.
 git push --force-with-lease origin <branch>   # carry/* or ops-overlay only
