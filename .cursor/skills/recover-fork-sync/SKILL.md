@@ -110,7 +110,8 @@ dropped `feature/whatsapp-inbound-text-batch` from `FEATURE_BRANCHES`.
    area or merged an equivalent fix, stop (semantic conflict, see Push scope).
 3. Run focused tests and the carry's own test files (`git diff --name-only
    upstream/main..HEAD -- tests/`), then the carry test gate (below)
-   (for `ops-overlay`, the focused tests and the gate)
+   (for `ops-overlay`, the focused tests and the gate). On a personal machine,
+   skip the gate (see "Where to run it").
 4. Only if all pass: `git push --force-with-lease origin <branch>`
 
 Fork-only tweaks go on `ops-overlay`, or as commits titled `[fork-only] ...`
@@ -177,6 +178,8 @@ python .github/scripts/carry_test_gate.py --candidate . --base ../upstream-base
 
 It must print `Carry test gate: passed`. It takes most of a CI run's time, so
 run it once, after the focused tests pass.
+
+**Where to run it.** Run the gate only on a cloud agent or CI runner (the Cursor automation's VM is one). Never run it on someone's own laptop or desktop: it runs every gateway and agent test file twice, one pytest process each, and took 3.5 hours at full CPU on a Mac on 2026-12-01. There, run only the focused tests and the carry's own test files, then push: the sync runs the gate before anything reaches `main`, so a carry that breaks it is caught there.
 
 ## After fix — trigger sync
 
