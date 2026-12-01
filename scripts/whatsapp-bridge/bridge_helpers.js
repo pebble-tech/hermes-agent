@@ -784,15 +784,17 @@ export function createVersionResolver(fetchVersionFn, {
           throw new Error('version missing from response');
         }
         if (result.isLatest === false) {
-          staleVersion = staleVersion || version;
+          // Fork: keep the newest stale build, not the first. A failed sw.js
+          // answers with the build baked into Baileys, older than its list.
+          if (!staleVersion || compareWaVersions(version, staleVersion) > 0) staleVersion = version;
           const printable = Array.isArray(version) ? version.join('.') : String(version);
-          log(`⚠️  Baileys version fetch returned a stale WhatsApp build (${printable}); WhatsApp rejects it with HTTP 405, ${nextHint}.`);
+          log(`⚠️  WhatsApp version source returned a stale WhatsApp build (${printable}); WhatsApp rejects it with HTTP 405, ${nextHint}.`);
           continue;
         }
         cachedVersion = version;
         return cachedVersion;
       } catch (err) {
-        log(`⚠️  Baileys version fetch failed (${err?.message || err}); ${nextHint}.`);
+        log(`⚠️  WhatsApp version source failed (${err?.message || err}); ${nextHint}.`);
       } finally {
         if (timer) clearTimeout(timer);
       }
@@ -809,6 +811,25 @@ export function createVersionResolver(fetchVersionFn, {
     }
     return staleVersion;
   };
+}
+
+/**
+ * Fork: wraps a version source whose answer cannot be trusted to be current,
+ * so createVersionResolver keeps it as a last resort only. Baileys' list on
+ * GitHub answered isLatest: true with a build WhatsApp refused (405) on
+ * 2026-12-01. Marked stale, it never replaces a cached live build, and pair-only
+ * mode stops with its actionable error instead of pairing against it.
+ */
+function compareWaVersions(a, b) {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (Number(a[i]) || 0) - (Number(b[i]) || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+export function asLastResortVersion(fetchVersionFn) {
+  return async () => ({ ...(await fetchVersionFn()), isLatest: false });
 }
 
 const WPPCONNECT_TRACKER_URL = 'https://wppconnect.io/whatsapp-versions/';

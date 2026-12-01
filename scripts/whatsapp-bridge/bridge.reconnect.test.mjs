@@ -16,6 +16,7 @@
 import { strict as assert } from 'node:assert';
 
 import {
+  asLastResortVersion,
   createReconnectScheduler,
   createVersionResolver,
 } from './bridge_helpers.js';
@@ -164,6 +165,28 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   await assert.rejects(pairing(), /Could not fetch current WhatsApp Web version/);
   const linked = createVersionResolver(stale, { log: () => {}, fallbackFetchVersionFns: [stale] });
   assert.deepEqual(await linked(), [2, 3000, 1035194821]);
+}
+
+// Fork: Baileys' list claims isLatest: true even for a build WhatsApp refuses,
+// so as the last resort it must not replace a cached live build, and pair-only
+// mode must stop instead of pairing against it.
+{
+  let webUp = true;
+  const web = async () => (webUp
+    ? { version: [2, 3000, 1056658690], isLatest: true }
+    : { version: [2, 3000, 1], isLatest: false, error: new Error('sw.js 429') });
+  const trackerDown = async () => { throw new Error('wppconnect tracker answered 503'); };
+  const baileysList = asLastResortVersion(async () => ({ version: [2, 3000, 1043857760], isLatest: true }));
+  const linked = createVersionResolver(web, { log: () => {}, fallbackFetchVersionFns: [trackerDown, baileysList] });
+  assert.deepEqual(await linked(), [2, 3000, 1056658690]);
+  webUp = false;
+  assert.deepEqual(await linked(), [2, 3000, 1056658690], 'reconnect keeps the cached live build');
+  const fresh = createVersionResolver(web, { log: () => {}, fallbackFetchVersionFns: [trackerDown, baileysList] });
+  assert.deepEqual(await fresh(), [2, 3000, 1043857760], 'nothing cached: the list is the last resort');
+  const pairing = createVersionResolver(web, {
+    log: () => {}, fallbackFetchVersionFns: [trackerDown, baileysList], requireCurrent: true,
+  });
+  await assert.rejects(pairing(), /Could not fetch current WhatsApp Web version/);
 }
 
 console.log('bridge.reconnect.test.mjs: all assertions passed');

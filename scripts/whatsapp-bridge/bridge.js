@@ -41,6 +41,7 @@ import {
   addMentions,
   buildPollPayload,
   createReconnectScheduler,
+  asLastResortVersion,
   createVersionResolver,
   fetchWppconnectWaVersion,
   installConsoleStamps,
@@ -441,12 +442,13 @@ const fetchLatestWaWebVersion =
 //
 // Fork: the live build goes first and Baileys' list last. On 2026-12-01
 // WhatsApp raised its minimum build while Baileys' list on GitHub still
-// answered isLatest: true with a build WhatsApp refuses (405), so a stale
-// answer from that list cannot be detected. createVersionResolver drops a
+// answered isLatest: true with a build WhatsApp refuses (405), so its answer
+// is always treated as stale: used only when nothing current or cached is
+// left, and never in pair-only mode. createVersionResolver drops a
 // missing fetcher, so an older Baileys without fetchLatestWaWebVersion starts
 // at the tracker.
 const getWAVersion = createVersionResolver(fetchLatestWaWebVersion, {
-  fallbackFetchVersionFns: [() => fetchWppconnectWaVersion(), fetchLatestBaileysVersion],
+  fallbackFetchVersionFns: [() => fetchWppconnectWaVersion(), asLastResortVersion(fetchLatestBaileysVersion)],
   requireCurrent: PAIR_ONLY,
 });
 
