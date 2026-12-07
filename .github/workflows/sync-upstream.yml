@@ -90,6 +90,11 @@ name: Sync upstream
 #   feat/web-search-depth → optional Exa search knobs and web_search depth
 #   (fork #90, #92). Upstream PRs not opened.
 #
+#   feat/transform-inbound-media → a generic `transform_inbound_media` plugin
+#   hook: plugins can rewrite or replace inbound media (for example audio or
+#   images) before the gateway handles it. Carries upstream #165288 (open).
+#   Added 2026-12-07.
+#
 #   fix/whatsapp-current-wa-version (upstream #136853 + fork source order)
 #   added 2026-12-01 and dropped the same day: upstream 0f30988f2b asks Baileys'
 #   list and web.whatsapp.com together and uses the highest build, which fixes
@@ -195,7 +200,8 @@ env:
   #   (optional web_search depth quick | standard | deep, capped by
   #   web.max_depth, default standard). Listing the tip carries both; do not
   #   also list feat/exa-3-provider-knobs.
-  FEATURE_BRANCHES: "carry/fix/busy-path-pre-gateway-dispatch-upstream carry/feature/end-turn-tool-contract-upstream carry/fix/undelivered-tool-call-content carry/fix/telegram-forum-topic-reply-anchor carry/feat/compression-summary-instructions carry/feat/telegram-plugin-callback-handlers carry/fix/opencode-go-reasoning-effort-coverage carry/fix/cancelled-turn-interrupts-agent carry/feat/web-search-depth"
+  # - carry/feat/transform-inbound-media is independent (PR #165288).
+  FEATURE_BRANCHES: "carry/fix/busy-path-pre-gateway-dispatch-upstream carry/feature/end-turn-tool-contract-upstream carry/fix/undelivered-tool-call-content carry/fix/telegram-forum-topic-reply-anchor carry/feat/compression-summary-instructions carry/feat/telegram-plugin-callback-handlers carry/fix/opencode-go-reasoning-effort-coverage carry/fix/cancelled-turn-interrupts-agent carry/feat/web-search-depth carry/feat/transform-inbound-media"
   PLUGIN_REPO: pebble-tech/hermes-plugin-gateway-policy
   # Workflows allowed to run on this fork. Two mechanisms use this list:
   # - Strip: the rebuild step removes every other workflow file from integration
