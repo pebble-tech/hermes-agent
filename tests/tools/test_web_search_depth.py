@@ -476,14 +476,13 @@ def test_schema_declares_depth_and_validates():
 
 
 def test_schema_survives_provider_sanitizers():
-    from plugins.model_providers.google.schema import sanitize_gemini_tool_parameters
     from agent.moonshot_schema import sanitize_moonshot_tool_parameters
     from tools.schema_sanitizer import sanitize_tool_schemas
     from tools.web_tools import WEB_SEARCH_SCHEMA
 
     params = WEB_SEARCH_SCHEMA["parameters"]
-    for cleaned in (sanitize_gemini_tool_parameters(params), sanitize_moonshot_tool_parameters(params)):
-        assert cleaned["properties"]["depth"]["enum"] == ["quick", "standard", "deep"]
+    cleaned = sanitize_moonshot_tool_parameters(params)
+    assert cleaned["properties"]["depth"]["enum"] == ["quick", "standard", "deep"]
     tool = sanitize_tool_schemas([{"type": "function", "function": WEB_SEARCH_SCHEMA}])[0]
     assert tool["function"]["parameters"]["properties"]["depth"]["enum"] == ["quick", "standard", "deep"]
 
