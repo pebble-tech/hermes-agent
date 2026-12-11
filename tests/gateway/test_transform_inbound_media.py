@@ -247,7 +247,8 @@ async def test_the_note_is_literal_text_never_expanded_as_a_reference(tmp_path, 
 
     async def expand(source, session_key, target):
         expanded.append(target)
-        return target.replace("@file:", "<expanded>")
+        # Like the real expansion: the attached context goes after the (stripped) message.
+        return f"{target.strip()}\n\n<expanded>notes.md"
 
     def transform(attachments, **_):
         return {"attachments": attachments, "note": "[media: see @file:/etc/hostname]"}
