@@ -169,6 +169,10 @@ on:
         description: "Skip the focused and plugin tests (the carry test gate always runs)"
         required: false
         default: "false"
+      upstream_sha:
+        description: "Test mode only: build on this upstream commit (an ancestor of upstream main) instead of its tip"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -251,7 +255,12 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           SYNC_MODE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops-overlay' }}
+          UPSTREAM_PIN: ${{ inputs.upstream_sha }}
         run: |
+          if [ "$SYNC_MODE" = true ] && [ -n "$UPSTREAM_PIN" ]; then
+            echo "::error::upstream_sha is for test mode only; a sync on $REF always builds on upstream main's tip"
+            exit 1
+          fi
           if [ "$SYNC_MODE" = true ]; then
             echo "sync mode: $EVENT on $REF; pushes $OPS_OVERLAY_BRANCH and $INTEGRATION_BRANCH if the gate passes"
             exit 0
@@ -264,6 +273,10 @@ jobs:
             refs/heads/*) ;;
             *) echo "::error::test mode needs a branch ref, not $REF"; exit 1 ;;
           esac
+          if [ -n "$UPSTREAM_PIN" ] && ! [[ "$UPSTREAM_PIN" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::upstream_sha '$UPSTREAM_PIN' is not a 40-hex commit sha"
+            exit 1
+          fi
           echo "test mode: $EVENT on $REF; builds from origin/${REF#refs/heads/} as the overlay; no push, status, workflow disable, issue or webhook"
 
       - name: Checkout fork (full history)
@@ -295,6 +308,8 @@ jobs:
       - name: Configure git + upstream remote
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          # Empty except in a test-mode dispatch (the run-mode step refuses it otherwise).
+          UPSTREAM_PIN: ${{ inputs.upstream_sha }}
         run: |
           git config user.name  "pebble-tech-bot"
           git config user.email "ops@pebble-tech.invalid"
@@ -302,6 +317,15 @@ jobs:
           git remote set-url origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git"
           git fetch origin --prune --tags
           git fetch upstream --prune
+          if [ -n "$UPSTREAM_PIN" ]; then
+            if ! git merge-base --is-ancestor "$UPSTREAM_PIN" upstream/main; then
+              echo "::error::upstream_sha $UPSTREAM_PIN is not upstream main or an ancestor of it"
+              exit 1
+            fi
+            # Runner-local only: every later step reads upstream/main.
+            git update-ref refs/remotes/upstream/main "$UPSTREAM_PIN"
+            echo "::notice::test mode: building on pinned upstream $UPSTREAM_PIN"
+          fi
           echo "upstream_sha=$(git rev-parse upstream/main)" >> "$GITHUB_ENV"
           # What origin had before this run rebased anything: the push leases on these.
           origin_main_sha=$(git rev-parse "origin/$INTEGRATION_BRANCH")
