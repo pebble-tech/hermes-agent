@@ -91,8 +91,10 @@ def fake_python(tmp: Path, ok: bool = True) -> str:
 
 
 def fake_ruff(tmp: Path) -> str:
+    """ruff's JSON output: one F821 finding in a tree that has a `.ruff-finding` file, none elsewhere."""
     path = tmp / "ruff"
-    path.write_text("#!/bin/sh\necho '[]'\n")
+    finding = '[{"filename": "%s/x.py", "code": "F821", "message": "Undefined name `x`"}]'
+    path.write_text(f"#!/bin/sh\nif [ -f .ruff-finding ]; then printf '{finding}' \"$PWD\"; else echo '[]'; fi\n")
     path.chmod(0o755)
     return str(path)
 
@@ -134,7 +136,7 @@ class GateCase(unittest.TestCase):
         return result
 
     def shard_all(self, t: Trees, fake: FakeRuns, n: int, out_dir: Path) -> None:
-        out_dir.mkdir(exist_ok=True)
+        # out_dir is not created here: the workflow hands each shard a path in a directory nothing made.
         with mock.patch.object(gate, "run_file", fake):
             for i in range(1, n + 1):
                 rc, out = run_gate(*self.common(t), "--shard", f"{i}/{n}", "--report", str(out_dir / f"shard-{i}.json"))
@@ -221,13 +223,44 @@ class MergeVerdict(GateCase):
         self.assertEqual(expected["order_dependent"], [])
         self.assertFalse([c for c in merge_fake.calls if c[0] == "cand"], "over the cap nothing re-runs alone")
 
-    def test_missing_upstream_file_and_import(self) -> None:
-        t = self.trees(carry={"tests/tools/helper.py": "from tests.gateway.test_f0 import nothing_here\n"},
-                       drop=(f(11),))
-        expected, _, _ = self.check_same(t, {}, {}, {})
+    def test_isolation_cap_boundary(self) -> None:
+        # Exactly ISOLATION_CAP fork-only failures still re-run alone; all pass alone, so the gate passes.
+        t = self.trees()
+        many = {f"{f(8)}::test_{i}" for i in range(gate.ISOLATION_CAP)}
+        expected, merged, _ = self.check_same(t, {f(8): many}, {}, {})
+        self.assertTrue(expected["passed"])
+        self.assertTrue(merged["passed"])
+        self.assertEqual(expected["fork_only"], [])
+        self.assertEqual(len(expected["order_dependent"]), gate.ISOLATION_CAP)
+
+    # Each check below fails the gate on its own: no test fails, and no other check finds anything.
+    def only(self, t: Trees, finding: str) -> dict:
+        expected, merged, _ = self.check_same(t, {}, {}, {})
+        for report in (expected, merged):
+            self.assertFalse(report["passed"])
+            self.assertEqual(report["fork_only"], [])
+            for key in ("missing_upstream_tests", "ruff_fork_only", "imports_fork_only"):
+                self.assertEqual(bool(report[key]), key == finding, key)
+        return expected
+
+    def test_missing_upstream_file_alone_fails(self) -> None:
+        expected = self.only(self.trees(drop=(f(11),)), "missing_upstream_tests")
         self.assertEqual(expected["missing_upstream_tests"], [f(11)])
+
+    def test_unresolved_import_alone_fails(self) -> None:
+        t = self.trees(carry={"tests/tools/helper.py": "from tests.gateway.test_f0 import nothing_here\n"})
+        expected = self.only(t, "imports_fork_only")
         self.assertEqual(expected["imports_fork_only"], [["tests/tools/helper.py", "tests.gateway.test_f0", "nothing_here"]])
-        self.assertFalse(expected["passed"])
+
+    def test_ruff_finding_alone_fails(self) -> None:
+        expected = self.only(self.trees(carry={".ruff-finding": ""}), "ruff_fork_only")
+        self.assertEqual(expected["ruff_fork_only"], [["x.py", "F821", "Undefined name `x`"]])
+
+    def test_upstream_ruff_finding_passes(self) -> None:
+        t = Trees(self.tmp, {**SCOPE_FILES, ".ruff-finding": ""}, {"tests/tools/test_carried.py": "def test_c():\n    pass\n"})
+        expected, _, _ = self.check_same(t, {}, {}, {})
+        self.assertTrue(expected["passed"])
+        self.assertEqual(expected["ruff_fork_only"], [])
 
 
 class MergeRefuses(GateCase):
@@ -385,10 +418,22 @@ class ShardRun(GateCase):
         self.assertEqual(rc, 2)
         self.assertIn("is empty", out)
 
+    def test_workflow_report_path(self) -> None:
+        # The shard step's --report: $RUNNER_TEMP/carry-gate-shard/shard-<i>.json, on a fresh runner.
+        t = self.trees()
+        runner_temp = self.tmp / "runner-temp"
+        runner_temp.mkdir()
+        report = runner_temp / "carry-gate-shard" / "shard-1.json"
+        with mock.patch.object(gate, "run_file", lambda *a: set()):
+            rc, out = run_gate(*self.common(t), "--shard", "1/2", "--report", str(report))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(json.loads(report.read_text())["shard"], 1)
+
     def test_unwritable_report(self) -> None:
         t = self.trees()
+        (self.tmp / "a-file").write_text("")
         with mock.patch.object(gate, "run_file", lambda *a: set()):
-            rc, out = run_gate(*self.common(t), "--shard", "1/2", "--report", str(self.tmp / "no" / "dir" / "s.json"))
+            rc, out = run_gate(*self.common(t), "--shard", "1/2", "--report", str(self.tmp / "a-file" / "s.json"))
         self.assertEqual(rc, 2)
         self.assertIn("cannot write the shard result", out)
 

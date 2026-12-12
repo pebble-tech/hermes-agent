@@ -149,7 +149,8 @@ name: Sync upstream
 # upstream re-run, isolation re-run, ruff and import checks and gives the verdict.
 # `gate` also smoke-tests the plugin, uploads the evidence, pushes and records the
 # status. `report` runs only when a job failed: it disables workflows, files the
-# sync-failure issue and calls the Cursor webhook.
+# sync-failure issue and calls the Cursor webhook. On a cancelled run it only
+# disables workflows.
 #
 # Runs daily at 03:00 UTC and on manual dispatch. See FORK.md for the
 # maintenance model and recovery procedure.
@@ -239,24 +240,28 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # Each output comes from the step that first knows it, so the report job still has
+    # it when a later build step fails. Before the reload, the allowlist is this file's.
     outputs:
-      upstream_sha: ${{ steps.candidate.outputs.upstream_sha }}
+      upstream_sha: ${{ steps.configure.outputs.upstream_sha }}
       candidate_sha: ${{ steps.candidate.outputs.candidate_sha }}
       ops_overlay_sha: ${{ steps.candidate.outputs.ops_overlay_sha }}
       origin_main_sha: ${{ steps.candidate.outputs.origin_main_sha }}
       origin_ops_overlay_sha: ${{ steps.candidate.outputs.origin_ops_overlay_sha }}
-      workflow_allowlist: ${{ steps.candidate.outputs.workflow_allowlist }}
+      workflow_allowlist: ${{ steps.reload.outputs.workflow_allowlist || steps.mode.outputs.workflow_allowlist }}
       shards: ${{ steps.candidate.outputs.shards }}
     steps:
       # Every side effect (push, status, workflow disable, issue, webhook) is guarded
       # by this same expression; see "Test mode" in the header.
       - name: Check the run mode
+        id: mode
         env:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           SYNC_MODE: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops-overlay' }}
           UPSTREAM_PIN: ${{ inputs.upstream_sha }}
         run: |
+          echo "workflow_allowlist=$WORKFLOW_ALLOWLIST" >> "$GITHUB_OUTPUT"
           if [ "$SYNC_MODE" = true ] && [ -n "$UPSTREAM_PIN" ]; then
             echo "::error::upstream_sha is for test mode only; a sync on $REF always builds on upstream main's tip"
             exit 1
@@ -306,6 +311,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y jq
 
       - name: Configure git + upstream remote
+        id: configure
         env:
           GITHUB_TOKEN: ${{ github.token }}
           # Empty except in a test-mode dispatch (the run-mode step refuses it otherwise).
@@ -326,13 +332,14 @@ jobs:
             git update-ref refs/remotes/upstream/main "$UPSTREAM_PIN"
             echo "::notice::test mode: building on pinned upstream $UPSTREAM_PIN"
           fi
-          echo "upstream_sha=$(git rev-parse upstream/main)" >> "$GITHUB_ENV"
+          echo "upstream_sha=$(git rev-parse upstream/main)" | tee -a "$GITHUB_ENV" >> "$GITHUB_OUTPUT"
           # What origin had before this run rebased anything: the push leases on these.
           origin_main_sha=$(git rev-parse "origin/$INTEGRATION_BRANCH")
           origin_ops_overlay_sha=$(git rev-parse "origin/$OPS_OVERLAY_BRANCH")
           printf 'origin_main_sha=%s\norigin_ops_overlay_sha=%s\n' "$origin_main_sha" "$origin_ops_overlay_sha" >> "$GITHUB_ENV"
 
       - name: Validate SYNC_PUSH_TOKEN
+        if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops-overlay')
         env:
           SYNC_PUSH_TOKEN: ${{ secrets.SYNC_PUSH_TOKEN }}
         run: |
@@ -358,6 +365,7 @@ jobs:
           fi
 
       - name: Reload FEATURE_BRANCHES from rebased ops-overlay
+        id: reload
         run: |
           # Integration main may lag ops-overlay; read the authoritative list from
           # the rebased ops-overlay workflow file so dropped branches are skipped.
@@ -367,6 +375,7 @@ jobs:
           allowlist=$(grep -E '^\s+WORKFLOW_ALLOWLIST:' .github/workflows/sync-upstream.yml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
           if [ -n "$allowlist" ]; then
             echo "WORKFLOW_ALLOWLIST=$allowlist" >> "$GITHUB_ENV"
+            echo "workflow_allowlist=$allowlist" >> "$GITHUB_OUTPUT"
             echo "Reloaded WORKFLOW_ALLOWLIST: $allowlist"
           fi
 
@@ -530,12 +539,10 @@ jobs:
           candidate_sha=$(git rev-parse "$INTEGRATION_BRANCH")
           git bundle create "$RUNNER_TEMP/candidate.bundle" "$INTEGRATION_BRANCH" "$OPS_OVERLAY_BRANCH" --not "$upstream_sha"
           {
-            echo "upstream_sha=$upstream_sha"
             echo "candidate_sha=$candidate_sha"
             echo "ops_overlay_sha=$(git rev-parse "$OPS_OVERLAY_BRANCH")"
             echo "origin_main_sha=$origin_main_sha"
             echo "origin_ops_overlay_sha=$origin_ops_overlay_sha"
-            echo "workflow_allowlist=$WORKFLOW_ALLOWLIST"
             echo "shards=$(jq -cn --argjson n "$SHARD_COUNT" '[range(1; $n + 1)]')"
           } | tee -a "$GITHUB_OUTPUT"
 
@@ -936,11 +943,13 @@ jobs:
           overwrite: true
           retention-days: 7
 
-  # Runs only when a job failed. Nothing runs after a passing gate: a run that
-  # pushed `main` must end `success`, or sealed-release.yml cannot use it.
+  # Runs only when a job failed or the run was cancelled. Nothing runs after a passing
+  # gate: a run that pushed `main` must end `success`, or sealed-release.yml cannot use
+  # it. A cancelled run only disables workflows (as the old always() step did); the
+  # issue and webhook steps skip it.
   report:
     needs: [build, shard, gate]
-    if: failure() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops-overlay')
+    if: (failure() || cancelled()) && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops-overlay')
     runs-on: ubuntu-latest
     env:
       upstream_sha: ${{ needs.build.outputs.upstream_sha }}
@@ -971,11 +980,11 @@ jobs:
       # `main` is stripped of upstream workflows, but `ops-overlay`, the carried
       # branches and fork PRs keep them; this keeps them from running. A new
       # upstream workflow registers when it lands on a branch, so this runs after
-      # the push, and also when the sync fails part-way. It never fails the sync: each workflow it cannot disable is
+      # the push, and also when the sync fails or is cancelled part-way. It never fails the sync: each workflow it cannot disable is
       # logged as a warning. Matches on file name, not display name. Workflows
       # already `disabled_manually` or `disabled_inactivity` are left alone.
       - name: Disable non-allowlisted workflows
-        if: '!cancelled()'
+        if: always()
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

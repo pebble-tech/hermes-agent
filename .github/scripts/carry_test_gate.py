@@ -203,6 +203,7 @@ def run_shard(args: argparse.Namespace, candidate: Path, files: list[str], ident
     print(f"carry-test-gate: shard {index}/{shards}: {len(mine)} of {len(files)} files, "
           f"{time.monotonic() - started:.0f}s, {failing} failing in {sum(1 for r in results.values() if r['failed'])} files")
     try:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps({**identity, "files": results}, indent=1) + "\n", encoding="utf-8")
     except OSError as exc:
         print(f"carry-test-gate: cannot write the shard result: {exc}")

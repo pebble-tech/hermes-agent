@@ -88,13 +88,14 @@ Cancel the agent run if this was only a connectivity test.
 
 ## What runs automatically
 
-On sync workflow **failure**:
+On sync workflow **failure** (the `report` job, from the failed job's record and the
+build job's outputs, so the upstream SHA is known from the moment the build fetched it):
 
 1. Writes `.sync-failure.json` (step, branch, conflict files)
 2. Opens/updates GitHub issue labelled `sync-failure` with a machine-readable block
 3. POSTs the same payload to the Cursor webhook (if secrets are set)
 
-On sync **success**: no webhook, no new issue.
+On sync **success**, or a cancelled run: no webhook, no new issue.
 
 ## Security
 

@@ -139,9 +139,14 @@ rebase deleted it. Restore it on that carry; do not allowlist it to pass.
 
 The sync splits the gate's candidate run across `shard` jobs and judges it in the
 `gate` job. If a `shard` job failed, the gate step says `merge refused`, or the
-build job's `Unit-test the carry test gate` step failed, no carry is at fault:
-the run log names the runner, workflow or gate problem. Do not change a carry for
-it; alert Kong with the run link.
+build job's `Unit-test the carry test gate` step failed, there is no failing test
+to fix; read the run log first. A carry is at fault only when the error comes from
+reading the candidate tree: the gate cannot parse `scripts/run_tests_slice_weights.json`,
+or `pytest does not start` on the rebuilt `main`. Then find the carry that changed
+that file or the test setup (`git log upstream/main..origin/main -- <file>`) and fix
+it as below. Otherwise (a runner or artifact problem, a missing or duplicate shard,
+a failing gate unit test) no carry is at fault: do not change a carry; alert Kong
+with the run link.
 
 1. Find the carry: `git log upstream/main..origin/main -- <file>` on the files
    in the traceback, then that carry's own rebase commits.
