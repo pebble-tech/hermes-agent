@@ -1016,10 +1016,18 @@ jobs:
             exit 0
           fi
           for file in $workflows; do
-            case " $allowlist " in
-              *" $file "*) echo "keep $file" ;;
-              *) echo "disable $file (production refs only)" ;;
-            esac
+            keep=false
+            for a in $allowlist; do
+              if [ "$file" = "$a" ]; then
+                keep=true
+                break
+              fi
+            done
+            if [ "$keep" = true ]; then
+              echo "keep $file"
+            else
+              echo "disable $file (production refs only)"
+            fi
           done
 
       # `main` is stripped of upstream workflows, but `ops-overlay`, the carried
