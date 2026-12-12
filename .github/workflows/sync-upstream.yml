@@ -176,6 +176,10 @@ on:
         description: "Test mode only: build on this upstream commit (an ancestor of upstream main) instead of its tip"
         required: false
         default: ""
+      ab_baseline:
+        description: "KAI-351 A/B: also run the pre-change gate on the same bundle (test mode only)"
+        required: false
+        default: "false"
 
 permissions:
   contents: write
@@ -1214,3 +1218,168 @@ jobs:
             -H "Content-Type: application/json" \
             -d "$payload"
           echo "Cursor sync recovery webhook delivered"
+
+  # KAI-351 A/B, test mode only; remove once the A/B is recorded. Runs the
+  # pre-change gate (blob 2a29e959 at 0be1d7c9), unmodified, on the same bundle
+  # the shards test, with carry_gate_ab.py recording its node sets. Its success
+  # proves nothing (set +e): ab-compare's is the A/B result.
+  ab-baseline:
+    needs: build
+    if: inputs.ab_baseline == 'true' && !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops-overlay')
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      upstream_sha: ${{ needs.build.outputs.upstream_sha }}
+      candidate_sha: ${{ needs.build.outputs.candidate_sha }}
+      ops_overlay_sha: ${{ needs.build.outputs.ops_overlay_sha }}
+      OLD_GATE_BLOB: 2a29e9595cb67c23ee0d68decf078cd46a22da59
+    steps:
+      - name: Checkout workflow helpers
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Checkout the pre-change gate
+        uses: actions/checkout@v4
+        with:
+          ref: 0be1d7c9c606988177bbe2d809c4cdf7fb1e529f
+          path: ab-old
+          sparse-checkout: .github/scripts/carry_test_gate.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Prepare helpers
+        run: |
+          SYNC_SCRIPTS="$RUNNER_TEMP/sync-scripts"
+          mkdir -p "$SYNC_SCRIPTS"
+          cp .github/scripts/record-sync-failure.sh .github/scripts/carry_gate_ab.py "$SYNC_SCRIPTS/"
+          cp ab-old/.github/scripts/carry_test_gate.py "$SYNC_SCRIPTS/carry_test_gate_old.py"
+          rm -rf ab-old
+          blob=$(git hash-object "$SYNC_SCRIPTS/carry_test_gate_old.py")
+          if [ "$blob" != "$OLD_GATE_BLOB" ]; then
+            echo "::error::pre-change gate is blob $blob, expected $OLD_GATE_BLOB"
+            exit 1
+          fi
+          echo "SYNC_SCRIPTS=$SYNC_SCRIPTS" >> "$GITHUB_ENV"
+
+      - name: Install jq
+        run: sudo apt-get update && sudo apt-get install -y jq
+
+      - name: Download candidate bundle
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          name: sync-candidate-${{ env.candidate_sha }}
+          path: ${{ runner.temp }}/sync-candidate
+
+      - name: Unpack candidate
+        run: |
+          git checkout -q --detach
+          git fetch -q --depth=1 "$UPSTREAM_URL" "$upstream_sha"
+          git fetch -q "$RUNNER_TEMP/sync-candidate/candidate.bundle" \
+            "+refs/heads/$INTEGRATION_BRANCH:refs/heads/$INTEGRATION_BRANCH" \
+            "+refs/heads/$OPS_OVERLAY_BRANCH:refs/heads/$OPS_OVERLAY_BRANCH"
+          git checkout -q -f "$INTEGRATION_BRANCH"
+          if [ "$(git rev-parse HEAD)" != "$candidate_sha" ]; then
+            echo "::error::bundle main is not $candidate_sha"
+            exit 1
+          fi
+          git worktree add --detach "$RUNNER_TEMP/upstream-base" "$upstream_sha"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install ripgrep
+        run: sudo apt-get install -y ripgrep
+
+      - name: Install hermes-agent (from integration branch)
+        run: |
+          uv python install 3.14
+          for attempt in 1 2 3 4 5; do
+            if uv sync --locked --python 3.14 --extra all --group dev; then
+              exit 0
+            fi
+            echo "::warning::uv sync failed (attempt ${attempt}/5); retrying in 30s"
+            sleep 30
+          done
+          exit 1
+
+      - name: Pre-change gate (A/B baseline)
+        env:
+          OPENROUTER_API_KEY: ""
+          OPENAI_API_KEY: ""
+          NOUS_API_KEY: ""
+        run: |
+          source .venv/bin/activate
+          mkdir -p "$RUNNER_TEMP/ab"
+          set +e
+          python "$SYNC_SCRIPTS/carry_gate_ab.py" run "$SYNC_SCRIPTS/carry_test_gate_old.py" "$RUNNER_TEMP/ab/ab-tee.json" -- \
+            --candidate "$GITHUB_WORKSPACE" \
+            --base "$RUNNER_TEMP/upstream-base" \
+            --jobs "$(nproc)" \
+            --report "$RUNNER_TEMP/ab/ab-old.json"
+          code=$?
+          set -e
+          echo "pre-change gate exit $code"
+          jq -n --arg run_id "$GITHUB_RUN_ID" --arg run_attempt "$GITHUB_RUN_ATTEMPT" --arg candidate "$candidate_sha" \
+            --argjson exit "$code" '{run_id: $run_id, run_attempt: $run_attempt, candidate: $candidate, exit: $exit}' \
+            > "$RUNNER_TEMP/ab/ab-run.json"
+
+      - name: Upload A/B baseline
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: carry-gate-ab-${{ env.candidate_sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ab
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  # KAI-351 A/B result: the old gate's report and node sets against the sharded
+  # gate's, from this run attempt only. Green with "SAME" in its log is the proof.
+  ab-compare:
+    needs: [build, gate, ab-baseline]
+    if: inputs.ab_baseline == 'true' && !(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops-overlay')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      candidate_sha: ${{ needs.build.outputs.candidate_sha }}
+    steps:
+      - name: Checkout workflow helpers
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Download A/B baseline
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          name: carry-gate-ab-${{ env.candidate_sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ab
+
+      - name: Download shard results
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          pattern: carry-gate-shard-${{ env.candidate_sha }}-*
+          path: ${{ runner.temp }}/carry-gate-shards
+
+      - name: Download carry test gate evidence
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          name: carry-test-gate-${{ env.candidate_sha }}
+          path: ${{ runner.temp }}/evidence
+
+      # shell: bash is -eo pipefail: without it tee's exit hides the comparator's.
+      - name: Compare the pre-change gate with the sharded gate
+        shell: bash
+        run: |
+          python3 .github/scripts/carry_gate_ab.py compare "$RUNNER_TEMP/ab" "$RUNNER_TEMP/carry-gate-shards" \
+            "$RUNNER_TEMP/evidence/carry-test-gate.json" | tee "$RUNNER_TEMP/ab/ab-compare.txt"
+
+      - name: Upload A/B comparison
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: carry-gate-ab-compare-${{ env.candidate_sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ab/ab-compare.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
