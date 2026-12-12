@@ -984,7 +984,8 @@ jobs:
         env:
           RECORDS: ${{ runner.temp }}/sync-failures/sync-failure-${{ github.run_attempt }}
         run: |
-          for record in "$RECORDS-build" "$RECORDS"-shard-* "$RECORDS-gate"; do
+          # One matching artifact is unpacked straight into the path, not a subdirectory.
+          for record in "$RECORDS-build" "$RECORDS"-shard-* "$RECORDS-gate" "${RECORDS%/*}"; do
             if [ -f "$record/.sync-failure.json" ]; then
               cp "$record/.sync-failure.json" "$GITHUB_WORKSPACE/.sync-failure.json"
               echo "failure record from ${record##*/}"
