@@ -23,10 +23,22 @@ base that the candidate lacks fails the gate too, unless DELETED_TEST_ALLOWLIST 
 reason: a rebase that loses an upstream test file would otherwise drop its tests unseen.
 
 usage: carry_test_gate.py --candidate DIR --base DIR [--python PY] [--ruff CMD] [--jobs N] [--report FILE]
+                          [--shard I/N | --merge DIR --shard-count N]
 
 Exit 0 when there is no fork-only failure, missing upstream test file, ruff finding or unresolved
 import, 1 otherwise, 2 on a
 usage or setup error. Stdlib only: it runs from a copy outside the trees it checks.
+
+Sharded run (the sync splits step 1 across jobs; the verdict is the same):
+  --shard I/N  runs only shard I of N of the candidate run and writes the per-file results to
+               --report. Every shard computes the same partition from the candidate tree: weights
+               from upstream's scripts/run_tests_slice_weights.json, file size for files it does
+               not list, longest first. It exits 0 when its tests fail (failures are data) and 2
+               on a setup or write error.
+  --merge DIR  reads the N shard results under DIR instead of running step 1, then runs steps 2-5
+               and gives the verdict. It refuses (exit 2) unless there are exactly N results, each
+               for this candidate, base, scope and gate script, no file twice, and together
+               exactly the scope it computes itself: a lost shard fails the gate, never shrinks it.
 """
 
 from __future__ import annotations
@@ -34,6 +46,7 @@ from __future__ import annotations
 import argparse
 import ast
 import collections
+import hashlib
 import json
 import os
 import subprocess
@@ -62,6 +75,11 @@ IMPORT_ALLOWLIST = {
 }
 # Upstream test files (in scope on the base) a carry deletes or renames on purpose: path -> reason.
 DELETED_TEST_ALLOWLIST: dict[str, str] = {}
+# Shard partition weights: upstream's committed per-file seconds (only files at or above the floor),
+# and for any other file an estimate from its size below that floor (about 2s of pytest start-up).
+SLICE_WEIGHTS = "scripts/run_tests_slice_weights.json"
+SLICE_WEIGHT_FLOOR = 8.0
+SHARD_FORMAT = "carry-test-gate-shard/1"
 
 
 def git(tree: Path, *args: str) -> str:
@@ -134,6 +152,116 @@ def run_many(python: str, tree: Path, targets: list[str], jobs: int, workdir: Pa
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         results = pool.map(lambda t: (t, run_file(python, tree, t, workdir)), targets)
         return dict(results)
+
+
+def script_sha256() -> str:
+    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+
+def partition(tree: Path, files: list[str], shards: int) -> list[list[str]]:
+    """Split files into `shards` lists, longest first (LPT), the same way on every runner: it
+    depends only on the file list and the tree. Each list is in the order to run it."""
+    weights_file = tree / SLICE_WEIGHTS
+    listed = json.loads(weights_file.read_text(encoding="utf-8-sig")) if weights_file.is_file() else {}
+
+    def weight(f: str) -> float:
+        if f in listed:
+            return float(listed[f])
+        return min(SLICE_WEIGHT_FLOOR, 2.0 + (tree / f).stat().st_size / 4096)
+
+    buckets: list[list[str]] = [[] for _ in range(shards)]
+    totals = [0.0] * shards
+    for w, f in sorted(((weight(f), f) for f in files), key=lambda x: (-x[0], x[1])):
+        i = min(range(shards), key=lambda k: (totals[k], k))
+        buckets[i].append(f)
+        totals[i] += w
+    return buckets
+
+
+def run_shard(args: argparse.Namespace, candidate: Path, files: list[str], identity: dict) -> int:
+    """Run one shard's candidate files and write their failing nodes and seconds to --report."""
+    index, shards = identity["shard"], identity["shards"]
+    mine = partition(candidate, files, shards)[index - 1]
+    if not mine and len(files) >= shards:
+        print(f"carry-test-gate: shard {index}/{shards} is empty for {len(files)} files")
+        return 2
+    probe = subprocess.run([args.python, "-m", "pytest", "--version"], cwd=candidate, env=test_env(candidate),
+                           capture_output=True, text=True, timeout=300, check=False)
+    if probe.returncode != 0:
+        print(f"carry-test-gate: pytest does not start: {(probe.stderr or probe.stdout).strip()}")
+        return 2
+
+    def timed(target: str, workdir: Path) -> tuple[str, dict]:
+        t0 = time.monotonic()
+        failed = run_file(args.python, candidate, target, workdir)
+        return target, {"failed": sorted(failed), "seconds": round(time.monotonic() - t0, 2)}
+
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="carry-gate-") as tmp, ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        results = dict(pool.map(lambda t: timed(t, Path(tmp)), mine))
+    failing = sum(len(r["failed"]) for r in results.values())
+    print(f"carry-test-gate: shard {index}/{shards}: {len(mine)} of {len(files)} files, "
+          f"{time.monotonic() - started:.0f}s, {failing} failing in {sum(1 for r in results.values() if r['failed'])} files")
+    try:
+        args.report.write_text(json.dumps({**identity, "files": results}, indent=1) + "\n", encoding="utf-8")
+    except OSError as exc:
+        print(f"carry-test-gate: cannot write the shard result: {exc}")
+        return 2
+    return 0
+
+
+def load_shards(results: Path, files: list[str], identity: dict) -> dict[str, set[str]]:
+    """The candidate run, rebuilt from the shard results under `results`. Raises SystemExit(2)
+    unless they are exactly the `shards` results for this identity and cover exactly `files`."""
+    shards = identity["shards"]
+    errors: list[str] = []
+    by_index: dict[int, dict] = {}
+    for path in sorted(results.rglob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            errors.append(f"{path}: unreadable shard result ({exc})")
+            continue
+        if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
+            errors.append(f"{path}: not a shard result")
+            continue
+        wrong = [f"{k} {data.get(k)!r}, expected {v!r}" for k, v in identity.items()
+                 if k != "shard" and data.get(k) != v]
+        if wrong:
+            errors.append(f"{path}: " + "; ".join(wrong))
+            continue
+        index = data.get("shard")
+        if not isinstance(index, int) or not 1 <= index <= shards:
+            errors.append(f"{path}: shard {index!r} is not one of 1..{shards}")
+        elif index in by_index:
+            errors.append(f"{path}: shard {index} appears twice")
+        else:
+            by_index[index] = data
+    missing = sorted(set(range(1, shards + 1)) - set(by_index))
+    if missing:
+        errors.append(f"no result for shard(s) {', '.join(map(str, missing))} of {shards}")
+
+    owner: dict[str, int] = {}
+    cand: dict[str, set[str]] = {}
+    for index, data in sorted(by_index.items()):
+        for f, record in data["files"].items():
+            failed = record.get("failed") if isinstance(record, dict) else None
+            if not isinstance(failed, list) or not all(isinstance(n, str) for n in failed):
+                errors.append(f"shard {index}: no failure list for {f}")
+            elif f in owner:
+                errors.append(f"{f} is in shard {owner[f]} and shard {index}")
+            else:
+                owner[f], cand[f] = index, set(failed)
+    expected = set(files)
+    errors += [f"{f} is not in the gate's scope (shard {owner[f]})" for f in sorted(set(owner) - expected)]
+    errors += [f"{f} has no shard result" for f in sorted(expected - set(owner))]
+    if errors:
+        for e in errors:
+            print(f"::error title=carry-test-gate::merge refused: {e}")
+        print(f"carry-test-gate: merge refused ({len(errors)} problems); the shard results "
+              f"do not cover exactly the {len(files)} files of this candidate")
+        raise SystemExit(2)
+    return {f: cand[f] for f in files}
 
 
 def ruff_findings(ruff: list[str], tree: Path) -> collections.Counter:
@@ -261,7 +389,23 @@ def main() -> int:
     ap.add_argument("--ruff", help="ruff command (default: <python> -m ruff)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     ap.add_argument("--report", type=Path, help="write the JSON result here")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--shard", metavar="I/N", help="run only shard I of N of the candidate run (needs --report)")
+    mode.add_argument("--merge", type=Path, metavar="DIR", help="judge the shard results under DIR (needs --shard-count)")
+    ap.add_argument("--shard-count", type=int, metavar="N", help="number of shard results --merge requires")
     args = ap.parse_args()
+    shard = shards = 0
+    if args.shard:
+        try:
+            shard, shards = (int(x) for x in args.shard.split("/"))
+        except ValueError:
+            ap.error(f"--shard {args.shard!r} is not I/N")
+        if not 1 <= shard <= shards or not args.report:
+            ap.error("--shard I/N needs 1 <= I <= N and --report")
+    if args.merge is not None:
+        shards = args.shard_count or 0
+        if shards < 1:
+            ap.error("--merge needs --shard-count N")
     candidate, base = args.candidate.resolve(), args.base.resolve()
     scope = args.scope or list(DEFAULT_SCOPE)
     started = time.monotonic()
@@ -279,10 +423,18 @@ def main() -> int:
     lost = [f for f in lost if f not in DELETED_TEST_ALLOWLIST]
     print(f"carry-test-gate: candidate {candidate_sha} on base {base_sha}")
     print(f"carry-test-gate: {len(files)} test files ({', '.join(scope)} + {len(carried)} carried), {args.jobs} jobs")
+    # What a shard result must match to count: the same candidate, base, scope, gate script and N.
+    identity = {"format": SHARD_FORMAT, "candidate": candidate_sha, "base": base_sha, "scope": scope,
+                "script_sha256": script_sha256(), "shard": shard, "shards": shards}
+    if args.shard:
+        return run_shard(args, candidate, files, identity)
 
     with tempfile.TemporaryDirectory(prefix="carry-gate-") as tmp:
         workdir = Path(tmp)
-        cand = run_many(args.python, candidate, files, args.jobs, workdir)
+        if args.merge is not None:
+            cand = load_shards(args.merge, files, identity)
+        else:
+            cand = run_many(args.python, candidate, files, args.jobs, workdir)
         cand_failed = {node for nodes in cand.values() for node in nodes}
         t_candidate = time.monotonic() - started
         print(f"carry-test-gate: candidate run {t_candidate:.0f}s, {len(cand_failed)} failing in "
@@ -317,12 +469,15 @@ def main() -> int:
     result = {
         "candidate": candidate_sha, "base": base_sha, "scope": scope, "carried_test_files": carried,
         "files": len(files), "candidate_failures": len(cand_failed), "upstream_too": len(cand_failed) - len(fork_only),
+        "candidate_failed": sorted(cand_failed), "base_failed": sorted(base_failed),
         "fork_only": broken, "order_dependent": noise, "missing_upstream_tests": lost,
         "missing_upstream_tests_allowlisted": lost_allowed, "ruff_fork_only": [list(r) for r in ruff_new],
         "imports_fork_only": [list(i) for i in imports_new],
         "imports_allowlisted": [list(i) for i in imports_allowed],
         "seconds": round(elapsed), "passed": not broken and not lost and not ruff_new and not imports_new,
     }
+    if args.merge is not None:
+        result["shards"] = shards
     lines = [
         f"## Carry test gate: {'passed' if result['passed'] else 'FAILED'}",
         f"Candidate `{candidate_sha[:12]}` on upstream `{base_sha[:12]}`: {len(files)} test files, {elapsed:.0f}s.",

@@ -137,6 +137,12 @@ carry broke them, usually through a rebase that took one side of a conflict.
 `MISSING` names an upstream test file the rebuilt `main` lacks: a carry's
 rebase deleted it. Restore it on that carry; do not allowlist it to pass.
 
+The sync splits the gate's candidate run across `shard` jobs and judges it in the
+`gate` job. If a `shard` job failed, the gate step says `merge refused`, or the
+build job's `Unit-test the carry test gate` step failed, no carry is at fault:
+the run log names the runner, workflow or gate problem. Do not change a carry for
+it; alert Kong with the run link.
+
 1. Find the carry: `git log upstream/main..origin/main -- <file>` on the files
    in the traceback, then that carry's own rebase commits.
 2. Fix it on that `carry/<name>` branch (as in B) so upstream's test passes. Do not edit
@@ -177,7 +183,9 @@ python .github/scripts/carry_test_gate.py --candidate . --base ../upstream-base
 ```
 
 It must print `Carry test gate: passed`. It takes most of a CI run's time, so
-run it once, after the focused tests pass.
+run it once, after the focused tests pass. This runs every step in one process;
+the sync runs the same checks split across jobs (`--shard` and `--merge`, see
+FORK.md "The carry test gate") and gives the same verdict.
 
 **Where to run it.** Run the gate only on a cloud agent or CI runner (the Cursor automation's VM is one). Never run it on someone's own laptop or desktop: it runs every gateway and agent test file twice, one pytest process each, and took 3.5 hours at full CPU on a Mac on 2026-12-01. There, run only the focused tests and the carry's own test files, then push: the sync runs the gate before anything reaches `main`, so a carry that breaks it is caught there.
 
