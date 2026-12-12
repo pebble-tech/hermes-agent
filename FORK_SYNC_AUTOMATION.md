@@ -95,7 +95,7 @@ build job's outputs, so the upstream SHA is known from the moment the build fetc
 2. Opens/updates GitHub issue labelled `sync-failure` with a machine-readable block
 3. POSTs the same payload to the Cursor webhook (if secrets are set)
 
-On sync **success**, or a cancelled run: no webhook, no new issue.
+On sync **success**, or a cancelled run: no webhook, no new issue (a cancelled run also disables no workflow; the next sync does).
 
 ## Security
 

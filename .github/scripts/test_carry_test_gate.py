@@ -215,23 +215,27 @@ class MergeVerdict(GateCase):
         self.assertTrue(expected["passed"])
         self.assertEqual(expected["fork_only"], [])
 
+    # The isolation re-run is capped at 300 fork-only failures (literal, not the constant).
     def test_isolation_cap(self) -> None:
+        # 301 fork-only failures, every one passing alone: none re-runs, all fail the gate.
         t = self.trees()
-        many = {f"{f(8)}::test_{i}" for i in range(gate.ISOLATION_CAP + 1)}
-        expected, _, merge_fake = self.check_same(t, {f(8): many}, {}, {})
-        self.assertEqual(len(expected["fork_only"]), gate.ISOLATION_CAP + 1)
+        many = {f"{f(8)}::test_{i}" for i in range(301)}
+        expected, merged, merge_fake = self.check_same(t, {f(8): many}, {}, {})
+        self.assertFalse(expected["passed"])
+        self.assertFalse(merged["passed"])
+        self.assertEqual(len(expected["fork_only"]), 301)
         self.assertEqual(expected["order_dependent"], [])
         self.assertFalse([c for c in merge_fake.calls if c[0] == "cand"], "over the cap nothing re-runs alone")
 
     def test_isolation_cap_boundary(self) -> None:
-        # Exactly ISOLATION_CAP fork-only failures still re-run alone; all pass alone, so the gate passes.
+        # Exactly 300 still re-run alone; all pass alone, so the gate passes.
         t = self.trees()
-        many = {f"{f(8)}::test_{i}" for i in range(gate.ISOLATION_CAP)}
+        many = {f"{f(8)}::test_{i}" for i in range(300)}
         expected, merged, _ = self.check_same(t, {f(8): many}, {}, {})
         self.assertTrue(expected["passed"])
         self.assertTrue(merged["passed"])
         self.assertEqual(expected["fork_only"], [])
-        self.assertEqual(len(expected["order_dependent"]), gate.ISOLATION_CAP)
+        self.assertEqual(len(expected["order_dependent"]), 300)
 
     # Each check below fails the gate on its own: no test fails, and no other check finds anything.
     def only(self, t: Trees, finding: str) -> dict:
