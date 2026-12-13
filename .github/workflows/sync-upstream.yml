@@ -578,8 +578,8 @@ jobs:
   # sealed-release.yml looks for that name across the run's jobs.
   #
   # The candidate run was 73-121 min in one job on a 4-vCPU runner (3,660 files,
-  # Dec 2026); each of SHARD_COUNT shards runs about 1/SHARD_COUNT of it (4 shards:
-  # 23-32 min each, run 49017783017). 120 keeps headroom for a slow day.
+  # Dec 2026); each of SHARD_COUNT shards runs about 1/SHARD_COUNT of it (6 shards:
+  # 15-22 min each, runs 49023391490 and 49033738999). 120 keeps headroom for a slow day.
   shard:
     needs: build
     runs-on: ubuntu-latest
