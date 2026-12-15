@@ -578,7 +578,13 @@ def apply_llm_output_transform(
     if platform is None:
         platform = getattr(agent, "platform", None) or ""
     transformed, pre_transform = False, None
-    payload = dict(response_text=final_response, session_id=agent.session_id or "", model=agent.model,
+    # A caller may show the hook a preface the reply will be delivered with (a cron job's provider
+    # fallback notice) so a plugin can keep or drop it. Without a rewrite the reply stays as it was.
+    compose = getattr(agent, "_llm_output_hook_text", None)
+    hook_text = compose(final_response) if callable(compose) and isinstance(final_response, str) else None
+    if not isinstance(hook_text, str) or not hook_text:
+        hook_text = final_response
+    payload = dict(response_text=hook_text, session_id=agent.session_id or "", model=agent.model,
                    platform=platform, turn_id=turn_id)  # turn_id: per-turn identity for the hook callback gate
     held = getattr(agent, "_held_transforms", None) if getattr(agent, "_hold_stream", False) else None
     if held:

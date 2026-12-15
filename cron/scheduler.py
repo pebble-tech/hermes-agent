@@ -1968,6 +1968,42 @@ def _run_agent_with_watchdog(
     return result
 
 
+def _with_fallback_notice(notice: Optional[str], text: str) -> str:
+    """Pre-agent provider switch (#74349) rides with the delivered report as its first paragraph;
+    blank output, silence and the agent-declared failure marker keep their first-line/whole-response
+    contract."""
+    if (notice and text.strip() and not _is_cron_silence_response(text)
+            and _cron_failure_marker_error(text) is None):
+        return f"{notice}\n\n{text}"
+    return text
+
+
+def _show_fallback_notice_to_transform(agent, notice: Optional[str]) -> list:
+    """Let ``transform_llm_output`` see the reply with the fallback notice it will be delivered with,
+    so a plugin can keep or drop it. Returns a list that is non-empty once the hook was shown one."""
+    shown: list = []
+    if notice:
+        def hook_text(text: str) -> str:
+            composed = _with_fallback_notice(notice, text)
+            if composed != text:
+                shown.append(True)
+            return composed
+        agent._llm_output_hook_text = hook_text
+    return shown
+
+
+def _settle_shown_fallback_notice(result: dict, notice: Optional[str], shown: list) -> tuple[dict, bool]:
+    """``(result, plugin_owned)``: a plugin rewrite of a reply shown with the notice is delivered as
+    written. When the rewrite kept the notice as its first paragraph, it is lifted off here so the
+    usual checks read the bare reply and ``_with_fallback_notice`` puts it back."""
+    if not (shown and isinstance(result, dict) and result.get("response_transformed") is True):
+        return result, False
+    text, prefix = result.get("final_response"), f"{notice}\n\n"
+    if isinstance(text, str) and text.startswith(prefix):
+        return dict(result, final_response=text[len(prefix):]), False
+    return result, True
+
+
 def _final_response_from_result(result: dict, job_id: str, job_name: str, AIAgent) -> str:
     """Deliverable final response from a ``run_conversation`` result. Raises RuntimeError on
     `failed=True`/`completed=False`: the error text may sit in `final_response` and would otherwise
@@ -2473,15 +2509,14 @@ def run_job(
                                       session_db=_session_db, persistence=_session_db)
         _audit = _FireAudit(job, job_id, model)
 
+        shown = _show_fallback_notice_to_transform(agent, setup.fallback_notice)
         result = _run_agent_with_watchdog(
             agent, prompt, job, job_id, job_name, scope.task_id, cancel_event,
             worker_state=_worker_state)
+        result, plugin_owned = _settle_shown_fallback_notice(result, setup.fallback_notice, shown)
         final_response = _final_response_from_result(result, job_id, job_name, AIAgent)
-        if (setup.fallback_notice and final_response.strip() and not _is_cron_silence_response(final_response)
-                and _cron_failure_marker_error(final_response) is None):
-            # Pre-agent provider switch (#74349) rides with the delivered report; silence and the
-            # agent-declared failure marker keep their first-line/whole-response contract.
-            final_response = f"{setup.fallback_notice}\n\n{final_response}"
+        if not plugin_owned:
+            final_response = _with_fallback_notice(setup.fallback_notice, final_response)
         # Keep final_response clean for delivery logic (empty = no delivery).
         logged_response = final_response if final_response else "(No response generated)"
         # Text-file reads normalize newlines; count the same characters the
