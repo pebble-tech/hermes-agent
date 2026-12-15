@@ -158,6 +158,12 @@ class MessageEvent:
     # The voice model spoke the reply (its own summary): adapters neither read it aloud again
     # (classic auto-TTS would talk over that summary) nor post it unless mirrored.
     voice_reply_consumed: bool = False
+    # Every inbound message a text batch merged into this event, in arrival order: ``raw_messages[0]``
+    # is ``raw_message`` and ``message_ids[0]`` is ``message_id``. Empty unless a batch absorbed a
+    # second message, so a plugin reads ``event.raw_messages or [event.raw_message]``. Appended for
+    # positional compat.
+    raw_messages: list[Any] = field(default_factory=list)
+    message_ids: list[Optional[str]] = field(default_factory=list)
 
     # Process-local admission receipt, never routing metadata or execution acknowledgement.
     _gateway_accepted: bool = field(default=False, init=False, repr=False, compare=False)
@@ -314,6 +320,13 @@ class MessageEvent:
         self.absorb_reply_context(other)  # reply_to_* stays the quote; answers anchor on message_id
         if (latest_message_id := getattr(other, "message_id", None)) is not None:
             self.message_id = str(latest_message_id)
+
+    def absorb_raw_messages(self, other: "MessageEvent") -> None:
+        """This batched event now carries *other* too: keep its platform message(s) and id(s)."""
+        if not self.raw_messages:
+            self.raw_messages, self.message_ids = [self.raw_message], [self.message_id]
+        self.raw_messages.extend(other.raw_messages or [other.raw_message])
+        self.message_ids.extend(other.message_ids or [other.message_id])
 
     def absorb_turn_input(self, other: "MessageEvent") -> None:
         """One turn now carries *other*'s input too. A turn merged from two senders has no single
