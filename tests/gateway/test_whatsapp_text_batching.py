@@ -91,3 +91,45 @@ def test_shared_group_flush_info_log_omits_member_phone(caplog):
     info = [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO]
     assert any("Flushing text batch" in line for line in info)
     assert not [line for line in info if "15550000001" in line]
+
+
+def _flush_all(adapter, *events):
+    """Enqueue ``events`` as one burst and return every event the adapter dispatched."""
+    async def run():
+        adapter.handle_message = AsyncMock()
+        for event in events:
+            adapter._enqueue_text_event(event)
+        await async_wait_until(lambda: not adapter._pending_text_batches and not adapter._pending_text_batch_tasks,
+                               what="text batches flushed")
+        return [c.args[0] for c in adapter.handle_message.call_args_list]
+    return asyncio.run(run())
+
+
+def _raw_event(text, message_id):
+    event = _event(text)
+    event.message_id, event.raw_message = message_id, {"id": message_id, "body": text}
+    return event
+
+
+def test_batched_burst_keeps_every_raw_message_in_arrival_order():
+    """A plugin that stores every inbound message sees each one a batch absorbed, not only the first."""
+    adapter = _make_adapter(text_batch_delay_seconds=0.05)
+    first, second, third = _raw_event("one", "m1"), _raw_event("two", "m2"), _raw_event("three", "m3")
+
+    [batch] = _flush_all(adapter, first, second, third)
+
+    assert batch.text == "one\ntwo\nthree"
+    assert batch.raw_message == {"id": "m1", "body": "one"}
+    assert batch.message_id == "m1"
+    assert batch.raw_messages == [first.raw_message, second.raw_message, third.raw_message]
+    assert batch.message_ids == ["m1", "m2", "m3"]
+
+
+def test_single_message_event_carries_no_batched_raw_messages():
+    """An event that absorbed nothing keeps the old shape: ``raw_message`` alone, lists empty."""
+    adapter = _make_adapter(text_batch_delay_seconds=0.05)
+
+    [event] = _flush_all(adapter, _raw_event("only", "m1"))
+
+    assert (event.text, event.message_id, event.raw_message) == ("only", "m1", {"id": "m1", "body": "only"})
+    assert event.raw_messages == [] and event.message_ids == []
