@@ -314,7 +314,7 @@ def routed_model_rejects_vision_tool_messages(provider: str, model: str) -> bool
     """
     provider_name = str(provider or "").strip().lower()
     profile = get_provider_profile(provider_name)
-    if profile is not None and profile.supports_vision_tool_messages is False:
+    if profile is not None and profile.accepts_vision_tool_messages(model) is False:
         return True
     # Routing aggregators accept a ``vendor/model`` identifier while the request is sent
     # to the aggregator; the target provider can have stricter message-shape support than
@@ -323,11 +323,11 @@ def routed_model_rejects_vision_tool_messages(provider: str, model: str) -> bool
     if not is_routing_aggregator(provider_name):
         return False
 
-    target_name, separator, _ = str(model or "").strip().partition("/")
+    target_name, separator, target_model = str(model or "").strip().partition("/")
     if not separator or not target_name:
         return False
     target_profile = get_provider_profile(target_name.strip().lower())
-    return target_profile is not None and target_profile.supports_vision_tool_messages is False
+    return target_profile is not None and target_profile.accepts_vision_tool_messages(target_model) is False
 
 
 _HOST_PROFILE_MEMO: dict[tuple, tuple[tuple, ProviderProfile | None]] = {}
