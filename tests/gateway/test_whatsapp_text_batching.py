@@ -133,3 +133,15 @@ def test_single_message_event_carries_no_batched_raw_messages():
 
     assert (event.text, event.message_id, event.raw_message) == ("only", "m1", {"id": "m1", "body": "only"})
     assert event.raw_messages == [] and event.message_ids == []
+
+
+def test_batched_edit_is_not_taken_for_a_redelivery():
+    """An edit re-sends its message's id with new content; a plugin still sees both versions."""
+    adapter = _make_adapter(text_batch_delay_seconds=0.05)
+    first, edit = _raw_event("ten units", "m1"), _raw_event("twelve units", "m1")
+    edit.edit_revision = "u2"
+
+    [batch] = _flush_all(adapter, first, edit)
+
+    assert batch.raw_messages == [first.raw_message, edit.raw_message]
+    assert batch.message_ids == ["m1", "m1"]
