@@ -121,6 +121,16 @@ class OpenCodeGoProfile(ProviderProfile):
     # mimo-v2.5-pro and 400s; keys are normalized via _flat_model_name().
     _MODEL_MAX_TOKENS: dict[str, int] = {"mimo-v2.5-pro": 131072}
 
+    # Exact model ids that accept images in tool messages. Probed live on 2026-12-16 against
+    # chat/completions: each read a random code back from every image it was sent, in single-image,
+    # two-image, follow-up-turn and streaming calls, with no rejection. Add an id only after the
+    # same probe; a pass says nothing about a sibling.
+    _VISION_TOOL_MESSAGE_MODELS: frozenset[str] = frozenset(
+        {"deepseek-v4.1-flash", "glm-5.3-flash", "mimo-v2.6-flash", "mimo-v2.6-pro"})
+
+    def accepts_vision_tool_messages(self, model: str | None) -> bool:
+        return _flat_model_name(model) in self._VISION_TOOL_MESSAGE_MODELS
+
     def get_max_tokens(self, model: str | None) -> int | None:
         cap = self._MODEL_MAX_TOKENS.get(_flat_model_name(model))
         return self.default_max_tokens if cap is None else cap
@@ -190,11 +200,10 @@ opencode_go = OpenCodeGoProfile(
     name="opencode-go", aliases=("opencode_go", "go", "opencode-go-sub"), env_vars=("OPENCODE_GO_API_KEY",),
     base_url="https://opencode.ai/zen/go/v1", default_headers=LazyHeaders(_ATTRIBUTION_HEADERS),
     default_aux_model="glm-5", classify_api_error=_classify_go_error,
-    # The Go relay's upstream validates tool content as a strict string: list-type tool
-    # content (native vision embeds) 422s with ``messages.N.tool.content.str Input should
-    # be a valid string`` (Console Go, #104731) or 400s ``text is not set`` (MiMo, #47026),
-    # and the rejected row stays in history so every later call dies too. Images in user
-    # messages are fine, so vision itself keeps working via the text-summary downgrade.
+    # Default for ids outside _VISION_TOOL_MESSAGE_MODELS. The relay fronts several upstreams, and
+    # some have rejected list-type tool content: 422 ``messages.N.tool.content.str Input should be
+    # a valid string`` (#104731), 400 ``text is not set`` (MiMo, #47026). The rejected row stays in
+    # history, so an unproven model gets the text summary; images in user messages are unaffected.
     supports_vision_tool_messages=False,
 )
 
