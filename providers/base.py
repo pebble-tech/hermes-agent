@@ -531,6 +531,14 @@ class ProviderProfile:
         """
         return self.default_max_tokens
 
+    def accepts_vision_tool_messages(self, model: str | None) -> bool:
+        """Whether *model* accepts image parts in tool messages on this provider.
+
+        Default: ``supports_vision_tool_messages``, ignoring the model name. Override for a
+        relay whose upstreams differ per model.
+        """
+        return self.supports_vision_tool_messages
+
     def supported_reasoning_efforts(
         self, model: str | None
     ) -> tuple[str, ...] | None:
