@@ -174,6 +174,28 @@ async def test_rapid_text_followups_accumulate_instead_of_replacing():
 
 
 @pytest.mark.asyncio
+async def test_debounced_text_joining_a_queued_turn_keeps_each_message_with_its_id():
+    """The debounced turn answers on its latest id, yet every original message keeps its own."""
+    adapter = _make_adapter()
+    events = [_make_event(text) for text in ("one", "two", "three")]
+    for event in events:
+        event.raw_message = {"id": event.message_id}
+    session_key = build_session_key(events[0].source)
+    adapter._active_sessions[session_key] = asyncio.Event()
+
+    await adapter.handle_message(events[0])
+    await adapter._flush_text_debounce_now(session_key)
+    await adapter.handle_message(events[1])
+    await adapter.handle_message(events[2])
+    await adapter._flush_text_debounce_now(session_key)
+
+    pending = adapter._pending_messages[session_key]
+    assert pending.text == "one\ntwo\nthree"
+    assert pending.raw_messages == [event.raw_message for event in events]
+    assert pending.message_ids == ["msg-one", "msg-two", "msg-three"]
+
+
+@pytest.mark.asyncio
 async def test_debounce_resets_timer_on_new_arrival():
     adapter = _make_adapter()
     adapter._busy_text_debounce_seconds = 0.1
