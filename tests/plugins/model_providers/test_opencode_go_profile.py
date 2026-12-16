@@ -263,6 +263,32 @@ class TestOpenCodeGoFullKwargsIntegration:
 
 
 
+@pytest.mark.parametrize(("model", "rejects"), [
+    ("deepseek-v4.1-flash", False),
+    ("glm-5.3-flash", False),
+    ("mimo-v2.6-flash", False),
+    ("mimo-v2.6-pro", False),
+    ("opencode-go/DeepSeek-V4.1-Flash", False),
+    ("deepseek-v4.1-flash-fast", True),
+    ("deepseek-v4-pro", True),
+    ("glm-5.3", True),
+    ("mimo-v2.5", True),
+    ("brand-new-model", True),
+    ("", True),
+])
+def test_go_accepts_tool_images_only_for_probed_ids(opencode_go_profile, model, rejects):
+    """A probed id says nothing about its siblings: each id needs its own live probe."""
+    from providers import routed_model_rejects_vision_tool_messages
+
+    assert routed_model_rejects_vision_tool_messages(opencode_go_profile.name, model) is rejects
+
+
+def test_direct_xiaomi_profile_keeps_its_own_veto():
+    from providers import routed_model_rejects_vision_tool_messages
+
+    assert routed_model_rejects_vision_tool_messages("xiaomi", "mimo-v2.5") is True
+
+
 def test_opencode_go_plan_windows_reach_usage_through_profile_hook(opencode_go_profile, monkeypatch):
     """The Go plan's rolling/weekly/monthly windows feed /usage via the profile hook — no core table entry."""
     from datetime import datetime, timezone
