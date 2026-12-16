@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -113,6 +115,28 @@ class TestToolResultContentProactiveDowngrade:
 
         assert isinstance(content, str)
         assert "cached downgrade" in content
+
+# ---------------------------------------------------------------------------
+# Per-model gate on the OpenCode Go relay: both readers must agree
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("provider", "model", "keeps_images"), [
+    ("opencode-go", "deepseek-v4.1-flash", True),
+    ("opencode-go", "deepseek-v4.1-flash-fast", False),
+    ("xiaomi", "deepseek-v4.1-flash", False),
+    ("opencode-zen", "deepseek-v4.1-flash", True),
+])
+def test_go_relay_keeps_tool_images_only_for_probed_models(provider, model, keeps_images):
+    from tools.vision_tools import _accepts_tool_result_images
+
+    agent = _make_agent(provider, model)
+    with patch.object(agent, "_model_supports_vision", return_value=True), \
+            patch("agent.image_routing._lookup_supports_vision", return_value=True):
+        content = agent._tool_result_content_for_active_model("browser_screenshot", _multimodal_result())
+        fast_path = _accepts_tool_result_images(provider, model, {})
+
+    assert isinstance(content, list) is keeps_images
+    assert fast_path is keeps_images
 
 # ---------------------------------------------------------------------------
 # ProviderProfile.supports_vision_tool_messages field
