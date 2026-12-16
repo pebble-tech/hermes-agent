@@ -159,10 +159,11 @@ class MessageEvent:
     # The voice model spoke the reply (its own summary): adapters neither read it aloud again
     # (classic auto-TTS would talk over that summary) nor post it unless mirrored.
     voice_reply_consumed: bool = False
-    # Every inbound message a text batch merged into this event, in arrival order: ``raw_messages[0]``
-    # is ``raw_message`` and ``message_ids[0]`` is ``message_id``. Empty unless a batch absorbed a
-    # second message, so a plugin reads ``event.raw_messages or [event.raw_message]``. Appended for
-    # positional compat.
+    # Every inbound message this event absorbed (a text batch, a busy photo or text burst, a steer), each
+    # once, in arrival order: ``raw_messages[0]`` is ``raw_message`` and ``message_ids[0]`` is its id.
+    # That is ``message_id`` too, except after ``absorb_debounced_text``, which moves ``message_id`` to
+    # the latest message. Empty unless the event absorbed another, so a plugin reads
+    # ``event.raw_messages or [event.raw_message]``. Appended for positional compat.
     raw_messages: list[Any] = field(default_factory=list)
     message_ids: list[Optional[str]] = field(default_factory=list)
 
@@ -321,15 +322,22 @@ class MessageEvent:
         self.allow_gateway_control = self.allow_gateway_control and other.allow_gateway_control
         self.absorb_reply_expected(other)
         self.absorb_reply_context(other)  # reply_to_* stays the quote; answers anchor on message_id
+        self.absorb_raw_messages(other)  # before message_id moves: the first id belongs to raw_message
         if (latest_message_id := getattr(other, "message_id", None)) is not None:
             self.message_id = str(latest_message_id)
 
     def absorb_raw_messages(self, other: "MessageEvent") -> None:
-        """This batched event now carries *other* too: keep its platform message(s) and id(s)."""
+        """This merged event now carries *other* too: keep its platform message(s) and id(s), skipping
+        one already listed (merged again, or redelivered: the same id, possibly in a new raw object).
+        An edit re-sends its message's id with new content, so only the same raw object repeats it."""
         if not self.raw_messages:
             self.raw_messages, self.message_ids = [self.raw_message], [self.message_id]
-        self.raw_messages.extend(other.raw_messages or [other.raw_message])
-        self.message_ids.extend(other.message_ids or [other.message_id])
+        for raw, message_id in zip(other.raw_messages or [other.raw_message], other.message_ids or [other.message_id]):
+            by_id = message_id and other.edit_revision is None
+            if not any(message_id == kept_id and (by_id or raw is kept)
+                       for kept, kept_id in zip(self.raw_messages, self.message_ids)):
+                self.raw_messages.append(raw)
+                self.message_ids.append(message_id)
 
     def absorb_turn_input(self, other: "MessageEvent") -> None:
         """One turn now carries *other*'s input too. A turn merged from two senders has no single
@@ -341,6 +349,7 @@ class MessageEvent:
         if self.sender_id() != other.sender_id():
             self.user_id = self.user_name = ""
         self._absorb_voice_consult(other)
+        self.absorb_raw_messages(other)
 
     def _absorb_voice_consult(self, other: "MessageEvent") -> None:
         """A realtime voice consult and a typed message share one turn: it keeps BOTH contracts.
