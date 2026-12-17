@@ -95,6 +95,19 @@ name: Sync upstream
 #   images) before the gateway handles it. Carries upstream #165288 (open).
 #   Added 2026-12-07.
 #
+#   feature/batched-raw-messages → when text batching merges several messages
+#   into one event, the event keeps every raw message and message id. Fork #110;
+#   fork-only. Added 2026-12-16.
+#
+#   feature/cron-notice-before-transform → a cron job's provider fallback notice
+#   is part of the text that plugins see in `transform_llm_output`. Fork #109;
+#   fork-only. Added 2026-12-16.
+#
+#   feature/opencode-go-tool-images → opencode-go keeps images in tool results
+#   for the exact model ids that passed a live probe. Fork #111. Upstream
+#   equivalent: #158623 (open, not ours); drop this carry when it merges.
+#   Added 2026-12-16.
+#
 #   fix/whatsapp-current-wa-version (upstream #136853 + fork source order)
 #   added 2026-12-01 and dropped the same day: upstream 0f30988f2b asks Baileys'
 #   list and web.whatsapp.com together and uses the highest build, which fixes
@@ -224,7 +237,10 @@ env:
   #   web.max_depth, default standard). Listing the tip carries both; do not
   #   also list feat/exa-3-provider-knobs.
   # - carry/feat/transform-inbound-media is independent (PR #165288).
-  FEATURE_BRANCHES: "carry/fix/busy-path-pre-gateway-dispatch-upstream carry/feature/end-turn-tool-contract-upstream carry/fix/undelivered-tool-call-content carry/fix/telegram-forum-topic-reply-anchor carry/feat/compression-summary-instructions carry/feat/telegram-plugin-callback-handlers carry/fix/opencode-go-reasoning-effort-coverage carry/fix/cancelled-turn-interrupts-agent carry/feat/web-search-depth carry/feat/transform-inbound-media"
+  # - carry/feature/batched-raw-messages is independent (fork-only).
+  # - carry/feature/cron-notice-before-transform is independent (fork-only).
+  # - carry/feature/opencode-go-tool-images is independent (upstream equivalent #158623).
+  FEATURE_BRANCHES: "carry/fix/busy-path-pre-gateway-dispatch-upstream carry/feature/end-turn-tool-contract-upstream carry/fix/undelivered-tool-call-content carry/fix/telegram-forum-topic-reply-anchor carry/feat/compression-summary-instructions carry/feat/telegram-plugin-callback-handlers carry/fix/opencode-go-reasoning-effort-coverage carry/fix/cancelled-turn-interrupts-agent carry/feat/web-search-depth carry/feat/transform-inbound-media carry/feature/batched-raw-messages carry/feature/cron-notice-before-transform carry/feature/opencode-go-tool-images"
   PLUGIN_REPO: pebble-tech/hermes-plugin-gateway-policy
   # Workflows allowed to run on this fork. Two mechanisms use this list:
   # - Strip: the rebuild step removes every other workflow file from integration
