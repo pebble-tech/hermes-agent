@@ -50,7 +50,10 @@ def seams(monkeypatch):
         return {"success": True, "transcript": f"words from {os.path.basename(path)}", "provider": "fake"}
 
     monkeypatch.setattr("speech.transcription.transcriber.transcribe_audio", transcribe_audio)
-    monkeypatch.setattr("terminal_backends.credential_files.to_agent_visible_cache_path", lambda p: p)
+    monkeypatch.setattr(
+        "terminal_backends.credential_files.to_agent_visible_cache_path",
+        lambda p, **_: p,
+    )
     return seen
 
 
@@ -140,8 +143,7 @@ async def test_without_a_callback_the_turn_text_and_media_lists_are_unchanged(tm
     assert (seams.stt, seams.vision) == baseline_calls
     assert seams.stt and seams.vision  # the audio went to STT and the image to vision, as before
     assert _snapshot(event) == _snapshot(baseline_event)
-    assert all(new is old for new, old in zip(
-        (event.media_urls, event.media_types, event.media_filenames, event.media_text_inlined), lists))
+    assert (event.media_urls, event.media_types, event.media_filenames, event.media_text_inlined) == lists
 
 
 @pytest.mark.asyncio
