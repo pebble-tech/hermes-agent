@@ -10,6 +10,7 @@ import re
 import signal
 import subprocess
 import threading
+import time
 from contextlib import ExitStack, contextmanager, suppress
 from functools import wraps
 from pathlib import Path
@@ -111,6 +112,10 @@ def _pid_looks_like_node_bridge(pid: int) -> bool:
 # how long connect() waits for the port to actually come free after a kill.
 _SIGTERM_GRACE_S = 5.0
 _BRIDGE_PORT_FREE_TIMEOUT_S = 10.0
+# A stop's waits for inbound messages; together with the poll task's 1s they fit disconnect()'s 5s bound.
+_HAND_OVER_GRACE_S = 1.0  # handle_message calls already in progress
+_HAND_OVER_CANCEL_S = 0.25  # those still running when disconnect() cancels them
+_FINAL_POLL_TIMEOUT_S = 2.5  # the bridge leaves WhatsApp and reads out what it received (1.5s at most)
 _SIGKILL = getattr(signal, "SIGKILL", signal.SIGTERM)  # escalation paths below are POSIX-only
 
 
@@ -374,9 +379,10 @@ from gateway.platforms.base import (
 )
 from gateway.platforms.helpers import cancel_task, chat_ordered_work, spoken_mention_clips, voice_mention_gate_enabled
 from gateway.platforms.helpers import bypasses_chat_order
-from gateway.platforms.event import MessageEvent, MessageType
+from gateway.platforms.event import MessageEvent, MessageType, text_batch_slot
 from gateway.platforms.helpers import caption_is_command
 from utils import env_int
+from .inbound_hold import InboundHold
 
 
 def _cache_dirs() -> tuple:
@@ -781,6 +787,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
     def _attach_to_bridge(self, managed_process) -> None:
         import aiohttp
         self._bridge_process = managed_process
+        self._inbound.reopen()
         # Default headers: every send/edit/media/typing/read/poll call is authenticated without per-call-site changes.
         self._http_session = aiohttp.ClientSession(headers=_bridge_auth_headers(self._bridge_token))
         self._poll_task = asyncio.create_task(self._poll_messages())
@@ -828,6 +835,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
                 return False
             bridge_status = data.get("status", "unknown")
             if bridge_status != "connected":
+                await self._collect_bridge_queue()
                 print(f"[{self.name}] Bridge found but not connected (status: {bridge_status}), restarting")
                 return False
             running_hash, disk_hash = data.get("scriptHash", ""), _bridge_source_hash(bridge_path)
@@ -845,6 +853,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
                 stale_reason = "send_read_receipts config changed"
             else:
                 stale_reason = "config changed"  # policy/allowlist/env the running bridge baked in at spawn
+            await self._collect_bridge_queue()
             print(f"[{self.name}] Running bridge is stale ({stale_reason}), restarting")
         except TimeoutError:
             self._bridge_probe_timed_out = True  # something holds the port but gave no identity; connect() leaves it
@@ -1201,9 +1210,82 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         except (ProcessLookupError, PermissionError):
             getattr(self._bridge_process, "kill" if force else "terminate")()
 
+    @property
+    def _inbound(self) -> InboundHold:
+        """The messages taken from the bridge and not handed over yet, created on first use."""
+        if "_inbound_hold" not in self.__dict__:
+            session = self._session_path
+            self._inbound_hold = InboundHold(
+                self.name, session.with_name(f"{session.name}-inbound"), getattr(self, "_profile_home", None))
+        return self._inbound_hold
+
+    def _inbound_paused(self) -> bool:
+        """The gateway refuses new work from the moment it drains, before it calls :meth:`stop_inbound`."""
+        return self._inbound.stopped or getattr(getattr(self, "gateway_runner", None), "_draining", False) is True
+
+    async def stop_inbound(self) -> None:
+        """Gateway drain: hand over nothing more, while the message handler is still installed. The poll loop
+        goes on and spools what arrives, so the bridge's queue is empty when ``disconnect()`` stops it."""
+        inbound = self._inbound
+        # A second stop (disconnect after the drain) does not wait again.
+        deadline = time.monotonic() + (0 if inbound.stopped else _HAND_OVER_GRACE_S)
+        inbound.stopped = True
+        while inbound.handing and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        # A forced exit during the drain cancels no task: what is still not accepted needs its copy on disk now.
+        for _task, event, raws in self._unaccepted_hand_overs():
+            inbound.copy(raws)
+        flushes = getattr(self, "_pending_text_batch_tasks", {})  # getattr: tests build adapters via __new__
+        for task in flushes.values():
+            task.cancel()
+        flushes.clear()
+        getattr(self, "_pending_text_batches", {}).clear()
+        inbound.keep()
+
+    def _unaccepted_hand_overs(self) -> list[tuple]:
+        return [entry for entry in self.__dict__.get("_hand_overs", {}).values() if not entry[1]._gateway_accepted]
+
+    async def _collect_bridge_queue(self, *, attached: bool = False) -> None:
+        """Take what a bridge about to be stopped still holds. ``attached``: this adapter was polling it, so a
+        bridge that is already gone may have had messages."""
+        import aiohttp
+        try:
+            async with aiohttp.ClientSession(headers=_bridge_auth_headers(self._bridge_token)) as session, session.get(
+                    self._bridge_url("messages"), params={"ack": str(self._inbound.ack), "final": "1"},
+                    timeout=aiohttp.ClientTimeout(total=_FINAL_POLL_TIMEOUT_S)) as resp:
+                resp.raise_for_status()
+                self._inbound.accept(await resp.json())
+        except Exception as exc:  # health: allow BLE001 -- a stop must go on whatever the dying bridge answers
+            if attached or not isinstance(exc, (ConnectionRefusedError, aiohttp.ClientConnectorError)):
+                logger.error("[%s] The WhatsApp bridge did not hand over its queue before it stopped (%s): messages it "
+                             "received since the last poll, if any, are lost; count unknown", self.name, type(exc).__name__)
+        self._inbound.keep()
+
+    async def _close_inbound(self) -> None:
+        """Before the bridge stops: end the poll loop and keep every message not handed over."""
+        attached = bool(self._http_session)
+        if self._poll_task is not asyncio.current_task():
+            await cancel_task(self._poll_task, timeout=1)  # an interrupted poll is served again: it was not acknowledged
+        await self.stop_inbound()
+        # The text flush shields its dispatch, so only this ends one: left running, it could finish after the
+        # next connection has replayed its copy.
+        tasks = {task for task, _event, _raws in self._unaccepted_hand_overs()} - {asyncio.current_task()}
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.wait(tasks, timeout=_HAND_OVER_CANCEL_S)
+        if self._bridge_process:
+            await self._collect_bridge_queue(attached=attached)
+        elif attached:
+            # A bridge that keeps running keeps its queue; confirm only what was taken from it.
+            with suppress(Exception):
+                async with self._bridge_req("get", "messages", 1, params={"ack": str(self._inbound.ack)}):
+                    pass
+
     async def disconnect(self) -> None:
         """Stop the WhatsApp bridge and clean up any orphaned processes."""
         self._shutting_down = True  # flip BEFORE signalling so send()/poll loop don't report the intentional exit as fatal
+        await self._close_inbound()
         if not self._bridge_process:
             print(f"[{self.name}] Disconnecting (external bridge left running)")
         else:
@@ -1385,9 +1467,12 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
             if not self._http_session or await self._report_bridge_exit():
                 break
             try:
-                async with self._bridge_req("get", "messages", 30) as resp:
+                if self._inbound.spooled and not self._inbound_paused():
+                    for msg_data in self._inbound.replay():
+                        await self._guard_inbound(msg_data, self._route_inbound)
+                async with self._bridge_req("get", "messages", 30, params={"ack": str(self._inbound.ack)}) as resp:
                     if resp.status == 200:
-                        batch = await resp.json()
+                        batch = self._inbound.accept(await resp.json())
                         # Every poll carries the current decrypt health: apply it before any handler can raise.
                         for health in [m for m in batch if m.get("event") == "session_health"]:
                             self._apply_session_health(health)
@@ -1397,13 +1482,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
                             if msg_data.get("event") == "delivery_status":
                                 self._log_delivery_status(msg_data)
                                 continue
-                            # A group voice note may wait on gate-time STT: run it off this poll loop, FIFO per chat.
-                            chat, work = str(msg_data.get("chatId") or ""), chat_ordered_work(self)
-                            transcribes = self._may_transcribe_at_gate(msg_data)
-                            if transcribes or (chat and work.busy(chat) and not bypasses_chat_order(msg_data.get("body"))):
-                                work.submit(chat, lambda d=msg_data: self._process_inbound(d), transcribes=transcribes)
-                            else:
-                                await self._process_inbound(msg_data)
+                            await self._guard_inbound(msg_data, self._route_inbound)
             except asyncio.CancelledError:
                 break
             except Exception as e:  # health: allow BLE001 -- the poll loop's retry boundary (unchanged from main)
@@ -1413,9 +1492,64 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
                 await asyncio.sleep(5)
             await asyncio.sleep(1)  # Poll interval
 
+    async def _guard_inbound(self, msg_data: dict[str, Any], step) -> None:
+        """One message's failure is counted and never reaches its neighbours."""
+        try:
+            await step(msg_data)
+        except Exception as exc:  # health: allow BLE001 -- any bug in one message's handling loses only that message
+            self._inbound.lose(msg_data, exc)
+
+    async def _route_inbound(self, msg_data: dict[str, Any]) -> None:
+        if self._inbound_paused():
+            self._inbound.keep([msg_data])
+            return
+        # A group voice note may wait on gate-time STT: run it off this poll loop, FIFO per chat.
+        chat, work = str(msg_data.get("chatId") or ""), chat_ordered_work(self)
+        transcribes = self._may_transcribe_at_gate(msg_data)
+        if transcribes or (chat and work.busy(chat) and not bypasses_chat_order(msg_data.get("body"))):
+            work.submit(chat, lambda: self._guard_inbound(msg_data, self._process_inbound), transcribes=transcribes)
+        else:
+            await self._process_inbound(msg_data)
+
+    def _enqueue_text_event(self, event: MessageEvent) -> None:
+        if self._drop_unresolved(event):
+            self._inbound.release([event.raw_message])
+            return
+        super()._enqueue_text_event(event)
+        batch = self._pending_text_batches[text_batch_slot(self._pending_text_batches, self._text_batch_key(event), event)]
+        batch._bridge_raws = [*getattr(batch, "_bridge_raws", ()), event.raw_message]  # ty: ignore[missing-attribute]
+
+    async def _dispatch_text_batch(self, event: MessageEvent) -> None:
+        await self._hand_over(event, getattr(event, "_bridge_raws", [event.raw_message]))
+
+    async def _hand_over(self, event: MessageEvent, raws: list) -> None:
+        """``handle_message`` for the bridge messages ``raws``, or the spool when the gateway takes no more."""
+        inbound = self._inbound
+        if self._inbound_paused():
+            inbound.keep(raws)
+            return
+        inbound.hand(raws)
+        hand_overs = self.__dict__.setdefault("_hand_overs", {})  # object.__new__ fixtures lack it
+        hand_overs[id(event)] = (asyncio.current_task(), event, raws)
+        try:
+            await self.handle_message(event)
+        except asyncio.CancelledError:
+            if not event._gateway_accepted:
+                inbound.take_back(raws)
+                inbound.keep(raws)
+            raise
+        except Exception as exc:  # health: allow BLE001 -- the gateway's failure on this event loses these messages only
+            if count := inbound.release(raws):  # none: a stop has already counted them
+                inbound.report_lost(count, type(exc).__name__, event.source.chat_id)
+        finally:
+            del hand_overs[id(event)]
+            inbound.release(raws)
+
     async def _process_inbound(self, msg_data: dict[str, Any]) -> None:
         event = await self._build_message_event(msg_data)
-        if event:
+        if not event:
+            self._inbound.release([msg_data])  # ignored by policy, or already counted as lost
+        else:
             # Fire-and-forget: a slow bridge /read must not delay dispatch.
             receipt = asyncio.create_task(self._send_read_receipt(msg_data))
             tasks = self.__dict__.setdefault("_background_tasks", set())  # object.__new__ fixtures lack it
@@ -1424,7 +1558,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
             if event.message_type == MessageType.TEXT:
                 self._enqueue_text_event(event)
             else:
-                await self.handle_message(event)
+                await self._hand_over(event, [msg_data])
 
     def _may_transcribe_at_gate(self, data: dict[str, Any]) -> bool:
         """A group ``ptt`` the spoken-wake-word gate may transcribe (opt-in ``voice_mention_patterns``)."""
@@ -1636,7 +1770,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
                 reply_expected=True if clips else None,  # a spoken wake word addressed the bot
             )
         except Exception as e:
-            print(f"[{self.name}] Error building event: {e}")
+            self._inbound.lose(data, e)
             return None
 
 
