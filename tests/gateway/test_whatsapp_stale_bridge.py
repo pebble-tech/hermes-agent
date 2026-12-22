@@ -122,11 +122,12 @@ _TEST_TOKEN = "test-bridge-token-with-enough-entropy-0123456789"
 
 
 def _setup_bridge_dir(tmp_path: Path) -> Path:
-    """Create a real bridge dir with bridge.js + bridge_auth.js + package.json + creds + this session's token."""
+    """Create a real bridge dir with bridge.js + bridge_auth.js + inbound_queue.js + package.json + creds + this session's token."""
     bridge_dir = tmp_path / "whatsapp-bridge"
     bridge_dir.mkdir()
     (bridge_dir / "bridge.js").write_text("// current bridge code\n", encoding="utf-8")
     (bridge_dir / "bridge_auth.js").write_text("// current auth code\n", encoding="utf-8")
+    (bridge_dir / "inbound_queue.js").write_text("// current queue code\n", encoding="utf-8")
     (bridge_dir / "package.json").write_text('{"name": "bridge"}\n', encoding="utf-8")
     session_path = tmp_path / "session"
     session_path.mkdir()
