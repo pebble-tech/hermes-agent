@@ -108,6 +108,12 @@ name: Sync upstream
 #   equivalent: #158623 (open, not ours); drop this carry when it merges.
 #   Added 2026-12-16.
 #
+#   fix/systemd-stop-timeout-scope → the gateway's stale-unit check reads the
+#   stop timeout only from the systemd manager that has the unit loaded, so a
+#   system unit no longer logs a false "Stale systemd unit detected" (KAI-405).
+#   Fork-only from us. Upstream equivalents: #103086, #108072, #161031, #168727
+#   (open, not ours); drop this carry when one merges. Added 2026-12-22.
+#
 #   fix/whatsapp-current-wa-version (upstream #136853 + fork source order)
 #   added 2026-12-01 and dropped the same day: upstream 0f30988f2b asks Baileys'
 #   list and web.whatsapp.com together and uses the highest build, which fixes
@@ -240,7 +246,9 @@ env:
   # - carry/feature/batched-raw-messages is independent (fork-only).
   # - carry/feature/cron-notice-before-transform is independent (fork-only).
   # - carry/feature/opencode-go-tool-images is independent (upstream equivalent #158623).
-  FEATURE_BRANCHES: "carry/fix/busy-path-pre-gateway-dispatch-upstream carry/feature/end-turn-tool-contract-upstream carry/fix/undelivered-tool-call-content carry/fix/telegram-forum-topic-reply-anchor carry/feat/compression-summary-instructions carry/feat/telegram-plugin-callback-handlers carry/fix/opencode-go-reasoning-effort-coverage carry/fix/cancelled-turn-interrupts-agent carry/feat/web-search-depth carry/feat/transform-inbound-media carry/feature/batched-raw-messages carry/feature/cron-notice-before-transform carry/feature/opencode-go-tool-images"
+  # - carry/fix/systemd-stop-timeout-scope is independent (upstream equivalents #103086,
+  #   #108072, #161031, #168727).
+  FEATURE_BRANCHES: "carry/fix/busy-path-pre-gateway-dispatch-upstream carry/feature/end-turn-tool-contract-upstream carry/fix/undelivered-tool-call-content carry/fix/telegram-forum-topic-reply-anchor carry/feat/compression-summary-instructions carry/feat/telegram-plugin-callback-handlers carry/fix/opencode-go-reasoning-effort-coverage carry/fix/cancelled-turn-interrupts-agent carry/feat/web-search-depth carry/feat/transform-inbound-media carry/feature/batched-raw-messages carry/feature/cron-notice-before-transform carry/feature/opencode-go-tool-images carry/fix/systemd-stop-timeout-scope"
   PLUGIN_REPO: pebble-tech/hermes-plugin-gateway-policy
   # Workflows allowed to run on this fork. Two mechanisms use this list:
   # - Strip: the rebuild step removes every other workflow file from integration
