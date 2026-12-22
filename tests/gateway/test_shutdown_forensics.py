@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import signal
 import subprocess
@@ -156,3 +157,36 @@ class TestParseSystemdDuration:
 
     def test_minutes(self):
         assert sf.parse_systemd_duration_to_us("3min") == 180 * 1_000_000
+
+# ---------------------------------------------------------------------------
+# check_systemd_timing_alignment
+# ---------------------------------------------------------------------------
+
+@pytest.mark.platforms("linux")
+@pytest.mark.parametrize("loaded, expected", [
+    ({"system": "3min 30s"}, (210.0, False)),
+    ({"system": "1min 30s"}, (90.0, True)),
+    ({"user": "1min 30s"}, (90.0, True)),
+    ({"user": "3min 30s"}, (210.0, False)),
+    ({"user": "infinity"}, None),
+    ({}, None),
+])
+def test_stop_timeout_comes_only_from_the_manager_that_loaded_the_unit(monkeypatch, loaded, expected):
+    """systemctl answers for a unit it does not own with exit 0, not-found and the 90s default."""
+    def systemctl(argv, **_kwargs):
+        value = loaded.get("user" if "--user" in argv else "system")
+        props = {"LoadState": "not-found" if value is None else "loaded", "TimeoutStopUSec": value or "1min 30s"}
+        # Real systemctl prints only the requested properties, in its own order.
+        requested = next(arg for arg in argv if arg.startswith("--property=")).split("=", 1)[1].split(",")
+        out = "".join(f"{name}={props[name]}\n" for name in reversed(requested))
+        return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+    def cgroup(path, **_kwargs):
+        assert path == "/proc/self/cgroup"
+        return io.StringIO("0::/system.slice/hermes-org.service\n")
+
+    monkeypatch.setenv("INVOCATION_ID", "abc")
+    monkeypatch.setattr(sf, "open", cgroup, raising=False)
+    monkeypatch.setattr(sf.subprocess, "run", systemctl)
+    result = sf.check_systemd_timing_alignment(60.0, 60.0)
+    assert (result and (result["timeout_stop_sec"], result["mismatch"])) == expected
