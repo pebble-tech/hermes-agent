@@ -232,23 +232,23 @@ def check_systemd_timing_alignment(
 
 
 def _systemd_timeout_stop_us(unit_name: str) -> Optional[int]:
-    """``TimeoutStopUSec`` of ``unit_name`` in microseconds; ``--user`` first (hermes' usual)."""
+    """``TimeoutStopUSec`` in microseconds from the manager that has ``unit_name`` loaded; ``--user``
+    first (hermes' usual). A manager that does not own the unit still exits 0 and prints systemd's
+    built-in 90s default beside ``LoadState=not-found``, so only a loaded unit's value counts."""
     for flag in (["--user"], []):
         try:
             result = subprocess.run(
-                ["systemctl", *flag, "show", unit_name, "--property=TimeoutStopUSec"],
+                ["systemctl", *flag, "show", unit_name, "--property=LoadState,TimeoutStopUSec"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2.0,
                 check=False,
             )
         except (subprocess.TimeoutExpired, OSError):
             continue
-        # Output: "TimeoutStopUSec=1min 30s" or "TimeoutStopUSec=90000000"
-        for line in result.stdout.splitlines() if result.returncode == 0 else ():
-            if line.startswith("TimeoutStopUSec="):
-                value = line.split("=", 1)[1].strip()
-                timeout_us = int(value) if value.isdigit() else parse_systemd_duration_to_us(value)
-                if timeout_us is not None:
-                    return timeout_us
+        props = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        if result.returncode == 0 and props.get("LoadState") == "loaded":
+            # "1min 30s" or "90000000"; "infinity" parses to None (undeterminable)
+            value = props.get("TimeoutStopUSec", "").strip()
+            return int(value) if value.isdigit() else parse_systemd_duration_to_us(value)
     return None
 
 
