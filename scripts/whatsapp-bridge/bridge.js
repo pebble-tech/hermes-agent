@@ -36,6 +36,7 @@ import { matchesAllowedSender, matchesAllowedUser, matchesInboundWhatsAppGroup, 
 import { createOutboundIdTracker } from './outbound_ids.js';
 import { classifyOwnerMessageGate } from './owner_message_gate.js';
 import { bridgeAuthProof, createBridgeAuthMiddleware } from './bridge_auth.js';
+import { createInboundQueue } from './inbound_queue.js';
 import { installStatusAck } from './status_ack.js';
 import { createDecryptHealth, REPAIR_HINT } from './session_health.js';
 import {
@@ -121,10 +122,11 @@ const AUDIO_CACHE_DIR = process.env.HERMES_AUDIO_CACHE_DIR
 // keeps serving the old behavior forever).
 let SCRIPT_HASH = '';
 try {
-  // bridge_auth.js is in the hash: an adapter must never adopt a bridge whose auth code is stale.
+  // bridge_auth.js and inbound_queue.js are in the hash: an adapter must never adopt a bridge whose auth
+  // or poll acknowledgement code is stale.
   const entryPath = fileURLToPath(import.meta.url);
   const digest = createHash('sha256');
-  for (const sourcePath of [entryPath, path.join(path.dirname(entryPath), 'bridge_auth.js')]) {
+  for (const sourcePath of [entryPath, ...['bridge_auth.js', 'inbound_queue.js'].map(name => path.join(path.dirname(entryPath), name))]) {
     digest.update(path.basename(sourcePath));
     digest.update('\0');
     digest.update(readFileSync(sourcePath));
@@ -293,8 +295,7 @@ let lidToPhone = buildLidMap();
 const logger = pino({ level: 'warn' });
 
 // Message queue for polling
-const messageQueue = [];
-const MAX_QUEUE_SIZE = 100;
+const inboundQueue = createInboundQueue();
 
 // Track recently sent message IDs.  Two purposes:
 //   1. Prevent echo-back loops with media in self-chat mode.
@@ -404,10 +405,7 @@ function enqueuePollUpdateEvent({ key, update, selectedOptions, aggregation }) {
     botIds: [],
     timestamp: Math.floor(Date.now() / 1000),
   };
-  messageQueue.push(event);
-  if (messageQueue.length > MAX_QUEUE_SIZE) {
-    messageQueue.shift();
-  }
+  inboundQueue.push(event);
 }
 
 function rememberSentId(id) {
@@ -417,12 +415,13 @@ function rememberSentId(id) {
 // Receipts get their own bound: one reply to a large group brings a receipt per member, and in the
 // shared queue that burst evicted inbound messages still waiting for the next poll.
 const deliveryQueue = [];
+const MAX_DELIVERY_QUEUE_SIZE = 100;
 
 function enqueueDeliveryStatus(args) {
   const event = deliveryStatusEvent({ ...args, isOwnSend: id => recentlySentIds.has(id) });
   if (!event) return;
   deliveryQueue.push(event);
-  if (deliveryQueue.length > MAX_QUEUE_SIZE) {
+  if (deliveryQueue.length > MAX_DELIVERY_QUEUE_SIZE) {
     deliveryQueue.shift();
   }
 }
@@ -457,7 +456,19 @@ function emitPairEvent(event) {
   } catch {}
 }
 
-const scheduleReconnect = createReconnectScheduler(() => startSocket());
+// Set by the adapter's last poll before it stops this process.
+let intakeClosed = false;
+const scheduleReconnect = createReconnectScheduler(() => (intakeClosed ? undefined : startSocket()));
+
+// Leave WhatsApp first: a message that arrives from here on stays unacknowledged there and comes with the
+// next connection. What Baileys already acknowledged (its event buffer, media downloads) is read out.
+async function closeIntake() {
+  intakeClosed = true;
+  try { sock?.ev.flush?.(); } catch {}
+  const closed = Promise.resolve(sock?.end?.(undefined)).catch(() => {});
+  await Promise.race([closed, sleep(500)]);
+  await inboundQueue.settle(1000);
+}
 const selectWAVersion = createVersionSelector({
   override: WA_VERSION_OVERRIDE,
   fetchers: [fetchLatestBaileysVersion, fetchLatestWaWebVersion],
@@ -662,7 +673,7 @@ async function startSocket() {
     }
   });
 
-  sock.ev.on('messages.upsert', async ({ messages, type }) => {
+  const readUpsert = async ({ messages, type }) => {
     // In self-chat mode, your own messages commonly arrive as 'append' rather
     // than 'notify'. Accept both and filter agent echo-backs below.
     if (type !== 'notify' && type !== 'append') return;
@@ -923,7 +934,7 @@ async function startSocket() {
         mediaType: event.mediaType,
         mediaUrls: event.mediaUrls,
       });
-      messageQueue.push(event);
+      inboundQueue.push(event);
       emitDebugEvent({
         stage: 'queued',
         chatId: redactWhatsAppId(chatId),
@@ -932,13 +943,13 @@ async function startSocket() {
         bodyLength: event.body.length,
         hasMedia: event.hasMedia,
         mediaType: event.mediaType,
-        queueLength: messageQueue.length,
+        queueLength: inboundQueue.size(),
       });
-      if (messageQueue.length > MAX_QUEUE_SIZE) {
-        messageQueue.shift();
-      }
     }
-  });
+  };
+  sock.ev.on('messages.upsert', ({ messages, type }) => (
+    inboundQueue.readEach(messages, msg => readUpsert({ messages: [msg], type }))
+  ));
 }
 
 // HTTP server
@@ -994,8 +1005,12 @@ app.use(createBridgeAuthMiddleware(BRIDGE_TOKEN));
 app.use(express.json());
 
 // Poll for new messages (long-poll style)
-app.get('/messages', (req, res) => {
-  const msgs = messageQueue.splice(0, messageQueue.length).concat(deliveryQueue.splice(0, deliveryQueue.length));
+// `ack` names the last response the adapter received: only then do its messages leave the queue.
+// `final` is the adapter's last poll before it stops this bridge.
+app.get('/messages', async (req, res) => {
+  const final = req.query.final === '1';
+  if (final) await closeIntake();
+  const msgs = inboundQueue.poll(req.query.ack, { final }).concat(deliveryQueue.splice(0, deliveryQueue.length));
   msgs.push(decryptHealthEvent());
   res.json(msgs);
 });
@@ -1295,7 +1310,7 @@ app.get('/health', (req, res) => {
     status: connectionState,
     healthy: connectionState === 'connected' && decrypt.state === 'ok',
     decrypt,
-    queueLength: messageQueue.length,
+    queueLength: inboundQueue.size(),
     uptime: process.uptime(),
     scriptHash: SCRIPT_HASH,
     sendReadReceipts: SEND_READ_RECEIPTS,
