@@ -77,14 +77,14 @@ class TelegramContactMixin:
 
 def _drop_matching(adapter: Any, pending: dict, tasks: dict, session_key: str) -> int:
     """Drop every buffered event in ``pending`` whose session is ``session_key``; cancel its flush."""
-    dropped = 0
+    dropped, held_key = 0, adapter._key_before_door(session_key)
     for key, buffered in list(pending.items()):
         # A first binding can appear during debounce. Match where dispatch would send the
         # lobby item, without pinning a different session's pending turn to today's binding.
         if getattr(buffered, "_routing_unbound", False):
             buffered = copy(buffered)
             adapter._apply_topic_recovery(buffered)
-        if adapter._event_session_key(buffered) != session_key:
+        if adapter._event_session_key(buffered) != held_key:
             continue
         pending.pop(key, None)
         task = tasks.pop(key, None)
