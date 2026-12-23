@@ -22,6 +22,7 @@ from persistence.gateway.routing import (
     PEER_RESET_END_REASONS,
     TOPIC_SCHEMA_META_KEY,
     GatewayRuntime,
+    PARTITIONED_DONOR,
     NeverActivePrune,
     gateway_runtime,
     resume_route,
@@ -273,7 +274,45 @@ def test_latest_for_peer_still_finds_hidden_and_archived_rows(backend, scope_a):
     assert found is not None and found.session.session_id == "gr-h"
 
 
+def test_latest_for_peer_tuple_arm_stays_in_the_asking_keys_partition(backend, scope_a):
+    store_a = backend.open(scope_a)
+    chat = {"user_id": "u", "chat_id": "88", "chat_type": "dm"}
+    home, part_a, part_b = "telegram:88", "telegram:88:~partition=a", "telegram:88:~partition=b"
+
+    def latest(key):  # rows sit under an older spelling of the chat's key, so only the tuple can find them
+        found = _latest(store_a, key, **chat)
+        return found and found.session.session_id
+
+    def add(session_id, key):
+        _keyed(backend, scope_a, session_id, key.replace("telegram:", "telegram:old:"), **chat)
+        store_a.messages.append(SessionId(session_id), _msg())
+
+    add("gr-p-home", home)
+    assert (latest(home), latest(part_a), latest(part_b)) == ("gr-p-home", None, None)
+    add("gr-p-a", part_a)
+    # The newer partitioned row neither answers for the unpartitioned conversation nor hides its row.
+    assert (latest(home), latest(part_a), latest(part_b)) == ("gr-p-home", "gr-p-a", None)
+    _tick()
+    store_a.sessions.end(SessionId("gr-p-a"), "session_reset")
+    # A reset fences its own partition alone.
+    assert (latest(home), latest(part_a), latest(part_b)) == ("gr-p-home", None, None)
+
+
 # ── session_for_origin ────────────────────────────────────────────────────────
+
+
+def test_session_for_origin_looks_only_in_the_partition_it_names(backend, scope_a):
+    store_a = backend.open(scope_a)
+    _keyed(backend, scope_a, "gr-op-b", "telegram:o:700:~partition=b", chat_id="700")
+    assert store_a.routing.session_for_origin(platform=SRC, chat_id="700") is None
+    _keyed(backend, scope_a, "gr-op-home", "telegram:o:700", chat_id="700")
+    _keyed(backend, scope_a, "gr-op-a", "telegram:o:700:~partition=a", chat_id="700")
+    find = store_a.routing.session_for_origin
+    assert find(platform=SRC, chat_id="700") == "gr-op-home"
+    assert find(platform=SRC, chat_id="700", session_partition="b") == "gr-op-b"
+    assert find(platform=SRC, chat_id="700", session_partition="c") is None
+    _keyed(backend, scope_a, "gr-op-error", "telegram:o:700:~partition=_error", chat_id="700")
+    assert find(platform=SRC, chat_id="700", session_partition="_error") is None
 
 
 def test_session_for_origin_matches_source_case_blind_and_open_keyed_rows_only(backend, scope_a):
@@ -424,6 +463,17 @@ def test_orphan_report_by_contiguity_window(backend, scope_a):
     report = next(r for r in store_a.routing.orphaned_sessions() if r.orphan_id == "gr-co")
     assert (report.donor_id, report.adoptable) == (None, False)
     assert report.reason == "ambiguous: more than one keyed predecessor matches this window"
+
+
+def test_an_orphan_beside_a_partitioned_conversation_is_not_adoptable(backend, scope_a):
+    store_a = backend.open(scope_a)
+    _keyed(backend, scope_a, "gr-pd", "telegram:pd:~partition=b", chat_id="9")
+    store_a.messages.append(SessionId("gr-pd"), _msg(at=datetime.now(UTC)))
+    _tick()
+    store_a.sessions.create(_new("gr-po"))
+    store_a.messages.append(SessionId("gr-po"), _msg(at=datetime.now(UTC) + timedelta(seconds=5)))
+    (report,) = store_a.routing.orphaned_sessions()
+    assert (report.donor_id, report.adoptable, report.reason) == (None, False, PARTITIONED_DONOR)
 
 
 def test_orphans_claiming_one_donor_are_all_demoted_and_reports_are_oldest_first(backend, scope_a):

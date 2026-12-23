@@ -22,10 +22,12 @@ from typing import Any, Optional
 
 from persistence import JsonValue, PermanentStoreError, SessionArtifacts, SessionId, SessionRowMissing
 from persistence.authority.vocabulary import RETRY_HORIZON_S
+from persistence.core.keys import is_partition_token, session_key_partition
 from persistence.conversation.sessions import RECOVERABLE_END_REASONS, SessionLineageKind, SessionRecord
 from persistence.gateway.routing import (
     END_REASON_SUPERSEDED_BY_REPAIR,
     ORPHAN_ADOPTION_MAX_GAP_S,
+    PARTITIONED_DONOR,
     PEER_RESET_END_REASONS,
     TOPIC_SCHEMA_META_KEY,
     NeverActivePrune,
@@ -367,18 +369,24 @@ class InMemoryRoutingRepository:
             record
             for record in peers
             if self._peer_tuple(record) == wanted
+            and session_key_partition(record.session_key) == session_key_partition(session_key)
             and self._recoverable(record)
             and self._has_messages(record, rows[record.session_id][1])
-            and not self._fenced(record, [peer for peer in peers if self._peer_tuple(peer) == self._peer_tuple(record)])
+            and not self._fenced(record, [
+                peer for peer in peers
+                if self._peer_tuple(peer) == self._peer_tuple(record)
+                and session_key_partition(peer.session_key) == session_key_partition(record.session_key)
+            ])
         ]
         if not tuple_rows:
             return None
         return RecoveredPeerSession(session=max(tuple_rows, key=self._recency), has_messages=True)
 
     def session_for_origin(
-        self, *, platform: str, chat_id: str, thread_id: str | None = None, user_id: str | None = None
+        self, *, platform: str, chat_id: str, thread_id: str | None = None, user_id: str | None = None,
+        session_partition: str | None = None,
     ) -> str | None:
-        if not platform or chat_id in (None, ""):
+        if not platform or chat_id in (None, "") or not (session_partition is None or is_partition_token(session_partition)):
             return None
         rows = [
             row
@@ -388,6 +396,7 @@ class InMemoryRoutingRepository:
             and row["chat_id"] == str(chat_id)
             and row["ended_at"] is None
             and (thread_id is None or _blank(row["thread_id"]) == str(thread_id))
+            and session_key_partition(row["session_key"]) == session_partition
         ]
         if not rows:
             return None
@@ -456,6 +465,8 @@ class InMemoryRoutingRepository:
                 reason = f"no keyed predecessor fell quiet within {gap:.0f}s of this session's start"
             elif len(candidates) > 1:
                 reason = "ambiguous: more than one keyed predecessor matches this window"
+            elif session_key_partition(candidates[0]["session_key"]) is not None:
+                reason = PARTITIONED_DONOR
             else:
                 donor = candidates[0]
         return {
