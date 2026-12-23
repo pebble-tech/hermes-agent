@@ -25,6 +25,7 @@ __all__ = [
     "BARE_BILLING_PROVIDERS",
     "END_REASON_SUPERSEDED_BY_REPAIR",
     "ORPHAN_ADOPTION_MAX_GAP_S",
+    "PARTITIONED_DONOR",
     "PEER_RESET_END_REASONS",
     "TOPIC_SCHEMA_META_KEY",
     "GatewayRuntime",
@@ -51,6 +52,8 @@ END_REASON_SUPERSEDED_BY_REPAIR = "superseded_by_repair"
 
 #: Default contiguity window of orphan adoption, in seconds.
 ORPHAN_ADOPTION_MAX_GAP_S = 900.0
+# Why an orphan next to a partitioned conversation is not adopted (``OrphanReport.reason``).
+PARTITIONED_DONOR = "the predecessor is one of several conversations of its chat; nothing names this session's own"
 
 #: Billing buckets that are not routable provider identities.
 BARE_BILLING_PROVIDERS: frozenset[str] = frozenset({"auto", "custom"})
@@ -348,20 +351,21 @@ class RoutingRepository(Protocol):
     ) -> RecoveredPeerSession | None:
         """The latest recoverable session of a routing peer, one read; an empty ``session_key`` reads ``None``.
 
-        A candidate is open, ended with a reason in ``RECOVERABLE_END_REASONS``, or owned by a completed handoff; it is fenced when a peer row (itself included) ended with a :data:`PEER_RESET_END_REASONS` reason after the candidate's ``COALESCE(last_activity_at, started_at)``. Exact arm: rows with this ``session_key`` and ``source``, messages first, then the newest recency. Tuple arm, only when the exact arm found nothing and ``chat_id`` and ``chat_type`` are both given: same ``source`` and empty-string-equal ``user_id``, ``chat_id``, ``chat_type``, ``thread_id``, with messages, newest recency; inside the profile tree a candidate and a fencing row must carry the store owner's profile or none. Hidden and archived rows are candidates; equal recency has no promised order.
+        A candidate is open, ended with a reason in ``RECOVERABLE_END_REASONS``, or owned by a completed handoff; it is fenced when a peer row (itself included) ended with a :data:`PEER_RESET_END_REASONS` reason after the candidate's ``COALESCE(last_activity_at, started_at)``. Exact arm: rows with this ``session_key`` and ``source``, messages first, then the newest recency. Tuple arm, only when the exact arm found nothing and ``chat_id`` and ``chat_type`` are both given: same ``source`` and empty-string-equal ``user_id``, ``chat_id``, ``chat_type``, ``thread_id``, with messages, newest recency, and the same partition as ``session_key`` (``persistence.core.keys``) for the candidate and the row that fences it; inside the profile tree a candidate and a fencing row must carry the store owner's profile or none. Hidden and archived rows are candidates; equal recency has no promised order.
         """
         ...
 
     def session_for_origin(
-        self, *, platform: str, chat_id: str, thread_id: str | None = None, user_id: str | None = None
+        self, *, platform: str, chat_id: str, thread_id: str | None = None, user_id: str | None = None,
+        session_partition: str | None = None,
     ) -> str | None:
-        """The newest open keyed session whose ``source`` equals ``platform`` under ASCII case folding and whose ``chat_id`` equals ``chat_id`` (with ``thread_id``: its empty-string-equal thread too), or ``None``. With ``user_id`` the newest exact sender match wins and several rows without one read ``None``; without it, rows carrying more than one distinct non-empty (stripped) user read ``None``. An empty ``platform`` or ``chat_id`` reads ``None``."""
+        """The newest open keyed session whose ``source`` equals ``platform`` under ASCII case folding and whose ``chat_id`` equals ``chat_id`` (with ``thread_id``: its empty-string-equal thread too), or ``None``. With ``user_id`` the newest exact sender match wins and several rows without one read ``None``; without it, rows carrying more than one distinct non-empty (stripped) user read ``None``. An empty ``platform`` or ``chat_id`` reads ``None``. ``session_partition`` names the partition of the chat to look in; without it only an unpartitioned session is found, and a value no plugin can name (``is_partition_token``) reads ``None``."""
         ...
 
     def orphaned_sessions(self, *, max_gap_s: float | None = None) -> tuple[OrphanReport, ...]:
         """Every message-bearing session without a ``session_key`` that is no branch, delegate or ``tool`` row, oldest ``started_at`` first, one read.
 
-        A row with a ``parent_session_id`` names its parent (``lineage``) when the parent is keyed with the same source, else reads not adoptable. A row without one names the one keyed same-source row (``contiguity``) whose user is compatible (either empty, or equal), whose last activity lies within ``max_gap_s`` (default :data:`ORPHAN_ADOPTION_MAX_GAP_S`) of the orphan's start and is older than the orphan's last activity; none or several read not adoptable. Inside the profile tree the donor's effective profile (``NULL`` reads as the store owner) must equal the orphan's. Rows naming one donor are all demoted. Nothing is written.
+        A row with a ``parent_session_id`` names its parent (``lineage``) when the parent is keyed with the same source, else reads not adoptable. A row without one names the one keyed same-source row (``contiguity``) whose user is compatible (either empty, or equal), whose last activity lies within ``max_gap_s`` (default :data:`ORPHAN_ADOPTION_MAX_GAP_S`) of the orphan's start and is older than the orphan's last activity; none, several, or one of a partitioned conversation (nothing on the orphan says which partition was its own) read not adoptable. Inside the profile tree the donor's effective profile (``NULL`` reads as the store owner) must equal the orphan's. Rows naming one donor are all demoted. Nothing is written.
         """
         ...
 

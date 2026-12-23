@@ -15,8 +15,9 @@ from typing import Any, Optional
 from persistence.sqlite._state.errors import StateDbReplacedError
 from persistence import JsonValue, SessionId, SessionRowMissing
 from persistence.core.artifacts import SessionArtifacts
+from persistence.core.keys import is_partition_token, partition_suffix, session_key_partition
 from persistence.gateway.routing import (
-    ORPHAN_ADOPTION_MAX_GAP_S, NeverActivePrune, NeverActiveSession, OrphanReport, RecoveredPeerSession,
+    ORPHAN_ADOPTION_MAX_GAP_S, PARTITIONED_DONOR, NeverActivePrune, NeverActiveSession, OrphanReport, RecoveredPeerSession,
     TopicAlreadyLinked, TopicBinding, normalize_topic_profile_name,
 )
 
@@ -30,7 +31,7 @@ from ._routes import (
     _COMPRESSION_LINEAGE_CTE, _ORPHAN_CONTIGUITY_DONORS_SQL, _ORPHAN_LINEAGE_DONOR_SQL, _ORPHANS_SQL,
     _PEER_BY_KEY_SQL, _PEER_BY_TUPLE_SQL, ROUTE_RETIRED_MANY_SQL, ROUTE_RETIRED_SQL, ROUTE_SAVE_DELETE_SQL,
     ROUTE_SAVE_UPSERT_SQL, apply_telegram_topic_migration, fence_shared_routes, route_retired_many_params,
-    route_retired_params, route_save_batches,
+    route_retired_params, route_save_batches, sql_partition,
 )
 
 __all__ = ["SQLiteRoutingRepository"]
@@ -42,6 +43,12 @@ logger = logging.getLogger("hermes_state")
 # makes ``json_each`` materialise all of it at once; 5,000 routes a statement keeps the statement count
 # in single digits without holding the index a second time.
 _SAVE_BATCH = 5_000
+
+
+def _partition_ending(session_key: str) -> str:
+    """What ``sql_partition`` yields for a row of *session_key*'s partition."""
+    partition = session_key_partition(session_key)
+    return "" if partition is None else partition_suffix(partition)
 
 
 def _topic_binding_from_row(row) -> TopicBinding:
@@ -498,23 +505,25 @@ class SQLiteRoutingRepository:
                 owner = _own_profile_name(holder)
                 row = conn.execute(
                     _PEER_BY_TUPLE_SQL,
-                    (source, user_id, chat_id, chat_type, thread_id, owner, owner, owner, owner, owner, owner),
+                    (source, user_id, chat_id, chat_type, thread_id, _partition_ending(session_key), owner, owner, owner, owner, owner, owner),
                 ).fetchone()
         return self._recovered(row) if row else None
 
     def session_for_origin(
         self, *, platform: str, chat_id: str, thread_id: str | None = None, user_id: str | None = None,
+        session_partition: str | None = None,
     ) -> str | None:
-        if not platform or chat_id in (None, ""):
+        if not platform or chat_id in (None, "") or not (session_partition is None or is_partition_token(session_partition)):
             return None
-        query = """
-            SELECT id, user_id, started_at FROM sessions
+        query = f"""
+            SELECT id, user_id, started_at FROM sessions s
             WHERE LOWER(source) = LOWER(?)
               AND session_key IS NOT NULL
               AND chat_id = ?
               AND ended_at IS NULL
+              AND {sql_partition("s")} = ?
         """
-        params: list = [platform, str(chat_id)]
+        params: list = [platform, str(chat_id), "" if session_partition is None else partition_suffix(session_partition)]
         if thread_id is not None:
             query += " AND COALESCE(thread_id, '') = ?"
             params.append(str(thread_id))
@@ -565,6 +574,8 @@ class SQLiteRoutingRepository:
                             reason = f"no keyed predecessor fell quiet within {gap:.0f}s of this session's start"
                         elif len(candidates) > 1:
                             reason = "ambiguous: more than one keyed predecessor matches this window"
+                        elif session_key_partition(candidates[0]["session_key"]) is not None:
+                            reason = PARTITIONED_DONOR
                         else:
                             donor = candidates[0]
                     records.append({
