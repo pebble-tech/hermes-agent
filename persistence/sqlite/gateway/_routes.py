@@ -8,6 +8,7 @@ import time
 
 from ..conversation._store.rules import EPOCH_MAX, EPOCH_MIN
 from persistence.authority.vocabulary import RETRY_HORIZON_S
+from persistence.core.keys import PARTITION_MARK
 from persistence.gateway.routing import route_namespace
 
 from .._schema import _rebuild_table
@@ -223,6 +224,15 @@ _PEER_SELECT_HEAD = """
 # ordinary way: a reset-boundary row ended after this row's last activity blocks recovery (the NOT
 # EXISTS below). ``pending``/``failed``/NULL handoffs are untouched.
 _HANDOFF_OWNED_ROW_SQL = "(s.handoff_state = 'completed')"
+
+
+def sql_partition(alias: str) -> str:
+    """The partition ending of a ``sessions {alias}`` row's key (``partition_suffix``), ``''`` for an unpartitioned
+    or keyless row. An id that holds the mark in its middle yields neither, so such a row matches no partition."""
+    key = f"COALESCE({alias}.session_key, '')"
+    return f"(CASE instr({key}, '{PARTITION_MARK}') WHEN 0 THEN '' ELSE substr({key}, instr({key}, '{PARTITION_MARK}')) END)"
+
+
 _PEER_BY_KEY_SQL = f"""{_PEER_SELECT_HEAD}                  AND s.session_key = ?
                   AND s.source = ?
                   {_DELEGATE_CHILD_EXCLUSION_SQL}
@@ -241,11 +251,15 @@ _PEER_BY_KEY_SQL = f"""{_PEER_SELECT_HEAD}                  AND s.session_key = 
                          COALESCE(s.last_activity_at, s.started_at) DESC
                 LIMIT 1
                 """
+# Several conversations of one chat share the tuple and differ only in their partition. Both the row and the
+# reset that fences it must be the asking key's own partition: the newest row of another one would hide an
+# older row of this one, and a /new there says nothing about this one.
 _PEER_BY_TUPLE_SQL = f"""{_PEER_SELECT_HEAD}                  AND s.source = ?
                   AND COALESCE(s.user_id, '') = COALESCE(?, '')
                   AND COALESCE(s.chat_id, '') = COALESCE(?, '')
                   AND COALESCE(s.chat_type, '') = COALESCE(?, '')
                   AND COALESCE(s.thread_id, '') = COALESCE(?, '')
+                  AND {sql_partition("s")} = ?
                   {_DELEGATE_CHILD_EXCLUSION_SQL}
                   AND (? IS NULL OR COALESCE(s.profile_name, ?) = ?)
                   AND (s.ended_at IS NULL OR s.end_reason IN ({_RECOVERABLE_END_REASONS_SQL})
@@ -260,6 +274,7 @@ _PEER_BY_TUPLE_SQL = f"""{_PEER_SELECT_HEAD}                  AND s.source = ?
                         AND COALESCE(b.chat_id, '') = COALESCE(s.chat_id, '')
                         AND COALESCE(b.chat_type, '') = COALESCE(s.chat_type, '')
                         AND COALESCE(b.thread_id, '') = COALESCE(s.thread_id, '')
+                        AND {sql_partition("b")} = {sql_partition("s")}
                         AND (? IS NULL OR COALESCE(b.profile_name, ?) = ?)
                         AND b.ended_at IS NOT NULL
                         AND b.end_reason IN ({_RESET_END_REASONS_SQL})
