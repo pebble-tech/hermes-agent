@@ -121,6 +121,7 @@ def loaded_host_bases() -> Generator[type, None, None]:
 # callback receives placeholders for those fields, so a plugin that uses them needs in-process.
 HOST_DEGRADED_HOOKS: dict[str, str] = {
     "pre_gateway_dispatch": "receives the live gateway runner and session store",
+    "resolve_session_partition": "receives the live inbound message",
 }
 
 HOST_UNSUPPORTED_HOOKS: dict[str, str] = {

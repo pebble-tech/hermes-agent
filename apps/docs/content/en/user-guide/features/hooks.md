@@ -486,6 +486,7 @@ Payload fields below are the exact event-specific fields supplied by each call s
 | `post_curator_run` | Observer | After a curator pass wrote its per-run report (`logs/curator/<run>/run.json` + `REPORT.md`), in the process that ran the pass. Return ignored. | `run_dir`, `run_json_path`, `report_md_path`, `dry_run` | Local filesystem paths; the report names skills. |
 | `pre_background_review` | Directive/control | Once per automatic memory/skill review (never `/refine`), after the review fork is built and before its first request. Python plugins only; fail-open. | `model`, `provider`, `routed`, `parent_model`, `parent_provider`, `review_memory`, `session_id`, `platform` | Model routing identifiers only; no conversation content, base URL or credentials. |
 | `agent_loop_stopped` | Observer | Immediately after a real running agent is interrupted — gateway `_interrupt_and_clear_session` or TUI/desktop `session.interrupt`; return ignored. | `session_key`, `platform`, `reason`, `invalidation_reason` | Session/routing identifiers and interruption reasons; no message body. |
+| `resolve_session_partition` | Directive/control (fail-closed) | Once per new inbound chat message, before Hermes derives its session: platform-adapter messages at the adapter, webhook and relay deliveries before their admission; never for internal events, a message already routed to a session, a redelivery of a committed message, or local CLI/TUI/Desktop and API turns. Return a partition token or `None`. | `event` | The live inbound message: untrusted text, user and routing data, before authorization. |
 | `on_skill_lifecycle` | Observer | After an authoritative skill-usage state change; return ignored. | `action`, `skill_name`, `provenance`, `task_id`, `session_id`, `use_count`, `reused`, `reuse_after_patch` | Exposes the local skill name and provenance. |
 | `subagent_start` | Observer | Child constructed and about to run; return ignored. | `parent_session_id`, `parent_turn_id`, `parent_subagent_id`, `child_session_id`, `child_subagent_id`, `child_role`, `child_goal` | Child goal may contain user/project content. |
 | `subagent_stop` | Observer | Child exit; return ignored. | `parent_session_id`, `parent_turn_id`, `child_session_id`, `child_role`, `child_summary`, `child_status`, `tool_call_history`, `duration_ms` | Summary and redacted tool-history metadata may reveal project structure. |
@@ -1430,6 +1431,52 @@ def register(ctx):
 :::info
 With heavy delegation (e.g. orchestrator roles × 5 leaves × nested depth), `subagent_stop` fires many times per turn. Keep your callback fast; push expensive work to a background queue.
 :::
+
+---
+
+### `resolve_session_partition`
+
+A chat normally holds one conversation. A plugin can keep several in one chat: this hook names, for each message, which one it belongs to. Each partition is a full session of its own, with its own history, queue, running turn, `/new`, `/resume` list and recovery after a restart. "No partition" is one of them, the chat's ordinary conversation.
+
+```python
+import re
+from hermes_cli.plugin_session import session_partition
+
+_active = {}                                  # chat id -> partition; persist it in a real plugin
+
+def resolve(event, **kwargs):
+    switch = re.match(r"#([A-Za-z0-9]{1,64})$", event.text or "")
+    if switch:
+        _active[event.source.chat_id] = switch.group(1)
+    return _active.get(event.source.chat_id)  # None: the chat's ordinary conversation
+
+def tell_the_model(**kwargs):
+    return {"context": f"Conversation: {session_partition() or 'main'}"}
+
+def register(ctx):
+    ctx.register_hook("resolve_session_partition", resolve)
+    ctx.register_hook("pre_llm_call", tell_the_model)
+```
+
+| Return | Effect |
+|--------|--------|
+| `None` | The chat's ordinary, unpartitioned conversation. |
+| A token: 1 to 64 characters of `A-Z a-z 0-9 _ -`, starting with a letter or digit | That conversation. The token is opaque to Hermes, case-sensitive, and part of the session key, so it is stored and logged: never put a secret or personal data in it. |
+| Anything else, an exception, or no answer within 5 seconds (plugins still loading count) | The reserved error partition (`_error`), with a warning in the log. A failure never puts the message in the ordinary conversation. |
+
+With several plugins on the hook, those that answer `None` abstain; two different tokens are a failure.
+
+The callback may be `async def`. Messages of one chat are asked about one at a time, in arrival order; other chats do not wait for them. The callback runs before authorization, so it must be quick and must not act on the message: read your own state and answer. It runs in the scope of the agent the message is routed to. Text and photo bursts are merged before the hook, which sees the merged message once. With no plugin on the hook no message waits for an answer, and a new message's session key is what it was without partitions.
+
+Code that runs for a turn reads the partition with `hermes_cli.plugin_session.session_partition()`.
+
+**When a platform delivers something again:** once Hermes has stored a message as input for the agent, a copy with the same message id goes to the conversation that first received it, without asking, and is recognised there as it would be in a chat without partitions. The same holds for one revision of an edit; a new revision is a new message. A copy that arrives before the first one is stored, or merged with other messages, is asked about like a new message. For a command, only an agent turn it starts is stored (the text of `/queue`, the first turn of `/goal`). What the command itself does is not: a redelivered `/new` or `/stop`, or the goal that `/goal` sets, can take effect a second time and in another conversation. With the plugin gone, that is the chat's ordinary one.
+
+**What follows the partition:** the transcript, queued and steered messages, `/new`, `/resume`, `/title`, compaction, completions of background processes and delegated tasks, `/loop`, `/goal` and heartbeat wakes, and cron jobs created in it (see [Which conversation records a delivery](./cron.md#which-conversation-records-a-delivery)). A Telegram topic's saved binding belongs to its unpartitioned conversation; in a partition `/topic <id>` works like `/resume <id>`.
+
+**What stays chat-wide:** `/stop` with no run of its own conversation stops the chat's other run, `session_search` finds every session of the agent, Kanban wakes go to the chat's unpartitioned conversation, and an explicitly configured admin's `/resume --all` still reaches every session.
+
+Sessions of a partition remain when the plugin is removed, but new messages of the chat no longer go to them; a second copy of a message stored in one of them still does. A plugin that fails to load registers no hook, so its chats then use their unpartitioned conversation. The callback needs the live event: load the plugin in-process, not under `plugins.isolation: host`.
 
 ---
 

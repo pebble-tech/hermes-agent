@@ -501,8 +501,9 @@ class RaftAdapter(BasePlatformAdapter):
             # Durable gateway wakes need the base session fence and admission receipt.
             await super().handle_message(event)
             return
-        if not self._message_handler:
+        if not self._message_handler or self._drop_unresolved(event):
             return
+        await self._settle_session_partition(event)  # this key too must be the wake's own conversation's
         session_key = self._event_session_key(event)
         if session_key in self._active_sessions:
             logger.debug("[raft] Wake queued for busy session %s", session_key)
