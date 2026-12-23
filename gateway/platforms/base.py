@@ -450,6 +450,7 @@ from agent.file_safety import HOME_CREDENTIAL_FILES, deny_path_under
 from terminal_backends.environment import get_sandbox_dir
 from gateway.session import SessionSource, build_session_key
 from gateway.session_dm_threads import dm_thread_batch_suffix, dm_thread_key_source, session_db_for_source
+from gateway.session_partition import PartitionDoorMixin
 from gateway.session_transcript import TranscriptReadError
 from gateway.telegram_identity import conversation_key
 from hermes_constants import CONNECTOR_DOWNLOADS_SUBDIR, get_default_hermes_root, get_hermes_dir, get_hermes_home, get_real_home
@@ -1716,7 +1717,7 @@ _strip_media_directives = _strip_media_tag_directives
 
 
 
-class BasePlatformAdapter(_SessionModelSettingsMixin, GroupAccessGrants, ABC):
+class BasePlatformAdapter(PartitionDoorMixin, _SessionModelSettingsMixin, GroupAccessGrants, ABC):
     """Base class for platform adapters: connect/auth, receive, send, handle media."""
 
     # Paths removed after delivery. Deferred transports must retain their own copy.
@@ -2120,9 +2121,8 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, GroupAccessGrants, ABC):
         self._platform_event_handler = handler
 
     def set_topic_recovery_fn(self, fn: Optional[Callable[[Any], Optional[str]]]) -> None:
-        """Install a thread_id-recovery hook (Telegram DM topic mode): called with ``event.source``
-        before session keying; a non-None return replaces ``source.thread_id``. ``None`` clears
-        it."""
+        """Install a thread_id-recovery hook (Telegram DM topic mode): called with ``event.source`` before
+        session keying; a non-None return replaces ``source.thread_id``. ``None`` clears it."""
         self._topic_recovery_fn = fn
 
     def _apply_topic_recovery(self, event: MessageEvent) -> None:
@@ -3758,6 +3758,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, GroupAccessGrants, ABC):
         if (not expected_session_key and getattr(self, "_topic_recovery_fn", None) is not None
                 and event.source.platform == Platform.TELEGRAM and event.source.chat_type == "dm"):
             await asyncio.to_thread(self._apply_topic_recovery, event)
+        await self._settle_session_partition(event)  # may name one of several conversations of this chat
         session_key = self._event_session_key(event)
         if expected_session_key and session_key != expected_session_key:
             logger.warning("Dropping internally routed event: expected session=%s derived=%s",
@@ -3765,8 +3766,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, GroupAccessGrants, ABC):
             return
         from gateway.session_ingress_burst import burst_gate
         behind_burst = await burst_gate(self, event, session_key)  # a serial reader's command waits too
-        # On-entry self-heal: clear a guard whose owner task already exited.
-        if session_key in self._active_sessions:
+        if session_key in self._active_sessions:  # self-heal: clear a guard whose owner task already exited
             self._heal_stale_session_lock(session_key)
         if session_key in self._active_sessions or behind_burst:
             await self._handle_message_while_active(event, session_key)
