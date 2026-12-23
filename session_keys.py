@@ -1,8 +1,12 @@
-"""The profile namespace of a gateway session key, for the gateway and the storage backend."""
+"""The profile namespace and the partition of a gateway session key, for the gateway and the storage backend."""
 
-from persistence.core.keys import profile_from_session_key_namespace
+from persistence.core.keys import (
+    ERROR_PARTITION, effective_partition, is_partition_token, partitioned_session_key,
+    profile_from_session_key_namespace, session_key_partition, split_session_partition)
 
-__all__ = ["profile_from_session_key", "profile_from_session_key_namespace"]
+__all__ = ["ERROR_PARTITION", "effective_partition", "is_partition_token", "partitioned_session_key",
+           "profile_from_session_key", "profile_from_session_key_namespace", "session_key_partition",
+           "split_session_partition"]
 
 
 def profile_from_session_key(session_key):

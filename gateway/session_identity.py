@@ -34,7 +34,8 @@ _IDENTITY_ATTR = "_identity"
 # anyone holding the peer token can join. A reply there is published, not delivered.
 BROADCAST_DM_PLATFORMS = frozenset({"ntfy", "raft", "a2a"})
 # Wire-invisible provenance copied alongside the identity when a source is duplicated.
-_PROVENANCE_ATTRS = ("_transport_adapter_ref", "_authorization_profile_home", _IDENTITY_ATTR)
+_PROVENANCE_ATTRS = ("_transport_adapter_ref", "_authorization_profile_home", _IDENTITY_ATTR,
+                     "session_partition_settled")
 
 
 class IdentityUnresolved(RuntimeError):
@@ -108,7 +109,7 @@ def receiving_bridge_home(source: Any) -> Optional[Path]:
 
 
 def clear_identity(source: Any) -> None:
-    """Drop the pinned identity AND the routed runtime profile so the next :func:`canonical_identity`
+    """Drop the pinned identity, the routed runtime profile and the partition so the next :func:`canonical_identity`
     re-routes from scratch — for sources a caller reuses across events whose routing may differ (a
     guild's cached voice source is shared by every speaker, and ``profile_routes[].user_id`` routes
     per speaker). ``source.profile`` is the previous event's routing *result*; left in place it
@@ -118,6 +119,7 @@ def clear_identity(source: Any) -> None:
             delattr(source, attr)
     with suppress(AttributeError):
         source.profile = None
+        source.session_partition, source.session_partition_settled = None, False  # the previous event's too
 
 
 def transport_profile_of(source: Any) -> Optional[str]:
