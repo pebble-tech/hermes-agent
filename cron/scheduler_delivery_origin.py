@@ -1,9 +1,26 @@
-"""What a cron fire reads from its persisted job origin: the DM shape and relay egress discriminators."""
+"""What a cron fire reads from its persisted job origin: the DM shape, the relay egress discriminators
+and the conversation of the chat that records its delivery."""
 
 from __future__ import annotations
 
 import contextlib
 from typing import Any, Optional
+
+
+# Transient ``job`` key: ``cron.scheduler_prompt.run_mirror`` of this run's pre-run script.
+RUN_MIRROR_FLAG = "_run_mirror"
+
+
+def run_detached(job: dict) -> bool:
+    """Whether this run's script asked for its delivery to be recorded in no session."""
+    return (job.get(RUN_MIRROR_FLAG) or {}).get("attach_to_session") is False
+
+
+def mirror_partition(job: dict, origin: Optional[dict]) -> Optional[str]:
+    """The partition of the target chat whose session records the delivery: the one this run's script
+    named, else the one the job was created in when the target is that chat (*origin*, else None)."""
+    said = job.get(RUN_MIRROR_FLAG) or {}
+    return said["session_partition"] if "session_partition" in said else (origin or {}).get("session_partition")
 
 
 def _is_origin_chat(origin: dict, platform_name: str, chat_id) -> bool:
@@ -95,7 +112,8 @@ def named_thread_seed_kwargs(t: Any, seed_kwargs: dict) -> Optional[dict]:
         kwargs["user_id"] = str(t.origin_user_id)
         return kwargs  # the mirror would settle for another member's session here
     from gateway.mirror import _find_session_id
-    if _find_session_id(platform, str(t.chat_id), thread_id=str(t.thread_id), user_id=t.origin_user_id):
+    if _find_session_id(platform, str(t.chat_id), thread_id=str(t.thread_id), user_id=t.origin_user_id,
+                        session_partition=seed_kwargs.get("session_partition")):
         return None
     return kwargs
 
