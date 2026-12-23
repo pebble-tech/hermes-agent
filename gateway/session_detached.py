@@ -32,6 +32,8 @@ import asyncio
 import dataclasses
 from datetime import datetime, timedelta
 
+from session_keys import partitioned_session_key, session_key_partition, split_session_partition
+
 _SLOT = 'detached'
 
 
@@ -42,14 +44,14 @@ def detached_route_of(source) -> str | None:
 
 
 def detached_key(route: str, session_id: str) -> str:
-    """The detached key of *session_id*, in the profile namespace of its chat's *route*."""
+    """The detached key of *session_id*, in the profile namespace and partition of its chat's *route*."""
     parts = route.split(':')
     namespace = ':'.join(parts[:2]) if len(parts) > 1 and parts[0] == 'agent' else 'agent:main'
-    return f'{namespace}:{_SLOT}:{session_id}'
+    return partitioned_session_key(f'{namespace}:{_SLOT}:{session_id}', session_key_partition(route))
 
 
 def detached_session_id(key: str) -> str | None:
-    parts = key.split(':')
+    parts = split_session_partition(key)[0].split(':')
     return parts[3] if len(parts) == 4 and parts[0] == 'agent' and parts[2] == _SLOT else None
 
 
