@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import os
 
+from session_keys import session_key_partition
+
 
 def _active_policy():
     from gateway.session_policy import active_policy
@@ -18,6 +20,13 @@ def session_key() -> str:
     """Route key of the session whose turn is running in this context, ``""`` outside one."""
     from gateway.session_context import get_session_env
     return get_session_env("HERMES_SESSION_KEY", "")
+
+
+def session_partition() -> str | None:
+    """Which of its chat's conversations the running turn belongs to: the token a
+    ``resolve_session_partition`` hook named for it, ``"_error"`` for a message no plugin gave a usable
+    answer for. ``None`` for a turn of the chat's unpartitioned conversation and outside a session."""
+    return session_key_partition(session_key())
 
 
 def session_surface() -> str:

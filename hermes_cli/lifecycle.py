@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from typing import Any, List
 
@@ -46,6 +47,15 @@ async def ainvoke_hook(hook_name: str, **kwargs: Any) -> list[Any]:
     return await plugins.ainvoke_hook(hook_name, **kwargs)
 
 
+async def ask_hook(hook_name: str, *, timeout: float, **kwargs: Any) -> list[Any]:
+    """:func:`ainvoke_hook` for a hook whose silence is not an answer: one entry per plugin callback,
+    ``None`` included. Raises ``HookUnanswered`` when any callback raised or did not answer within
+    *timeout* seconds, the budget of all of them and of the plugins' loading (``TimeoutError``) together."""
+    from hermes_cli import plugins
+
+    return await plugins.ask_hook(hook_name, timeout=timeout, **kwargs)
+
+
 def has_hook(hook_name: str) -> bool:
     """Return whether a first-party observer or plugin consumes a hook."""
     from agent.safe_worker_policy import safe_worker_enabled
@@ -65,11 +75,12 @@ def has_hook(hook_name: str) -> bool:
     return plugins.has_hook(hook_name)
 
 
-def hook_known_unused(hook_name: str) -> bool:
+def hook_known_unused(hook_name: str, *, home: Any = None) -> bool:
     """True when nothing in the active profile can consume *hook_name*, decided without loading
     plugins or reading config, so an event loop may ask before spending a thread on it: safe mode,
     or this profile's plugins already loaded with none registered for a hook no first-party observer
-    handles. False means it may be consumed: ask :func:`has_hook` off the loop."""
+    handles. False means it may be consumed: ask :func:`has_hook` off the loop.
+    *home* names another profile than the active one."""
     from agent.safe_worker_policy import safe_worker_enabled
 
     if safe_worker_enabled():
@@ -79,8 +90,10 @@ def hook_known_unused(hook_name: str) -> bool:
     if hook_name in HANDLED_HOOKS:
         return False
     from hermes_cli import plugins
+    from hermes_cli.plugins_loader import _plugin_home_scope
 
-    return plugins.hook_unused_nowait(hook_name)
+    with _plugin_home_scope(home) if home is not None else contextlib.nullcontext():
+        return plugins.hook_unused_nowait(hook_name)
 
 
 def session_end_messages(results: Any) -> list[str]:

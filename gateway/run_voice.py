@@ -523,6 +523,7 @@ class GatewayVoiceMixin(GatewayVoiceRealtimeMixin):
             channel_prompt=channel_prompt, auto_skill=auto_skill,
             voice_consult=consult, voice_text_mirror=text_mirror)
         await adapter.handle_message(event)
+        return event.source.session_partition  # the conversation the hand-off's own controls must reach
 
     def _run_agent_start_streaming_tts(
         self, source: SessionSource, message_type: Optional[str],

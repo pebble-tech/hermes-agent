@@ -7,6 +7,7 @@ the origin (tests patch it there) and is looked up lazily.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import copy
 import functools
@@ -261,6 +262,14 @@ def _hook_uses_callback_timeout(hook_name: str, timeout: float) -> bool:
         return False
     return hook_name in _HOOK_TIMEOUT_BOUNDED_HOOKS or hook_name in _HOOK_TIMEOUT_FAIL_CLOSED_HOOKS
 
+
+class HookUnanswered(RuntimeError):
+    """A callback of a hook that needs an answer (``ask_hook``) raised or did not answer in time."""
+
+
+# Threads of synchronous ``ask_hook`` callbacks still running, abandoned ones included: a hung plugin
+# must not leave one more behind per message.
+_ask_threads = threading.BoundedSemaphore(32)
 
 _PLUGIN_COMMAND_AWAIT_TIMEOUT_SECS = 30.0
 
@@ -794,6 +803,62 @@ class PluginDispatchMixin:
                     results.append(_policy_error_block_directive(
                         hook_name, cb, exc, owner=self._tracked_hook_owner(hook_name, cb)))
         return results
+
+    async def ask_hook(self, hook_name: str, callbacks: tuple[Callable, ...], *, timeout: float,
+                       **kwargs: Any) -> list[Any]:
+        """Every callback's answer, ``None`` included, in registration order; ``HookUnanswered`` when one
+        raised or the shared *timeout* ran out. The caller's loop is never held: an ``async def`` callback
+        runs on it as a task, a synchronous one on a thread of its own, and a late one is abandoned."""
+        kwargs.setdefault("telemetry_schema_version", OBSERVER_SCHEMA_VERSION)
+        deadline = asyncio.get_running_loop().time() + timeout
+        answers: list[Any] = []
+        for cb in callbacks:
+            if inspect.iscoroutinefunction(_unwrap_callback(cb)):
+                pending = asyncio.ensure_future(cb(**self._hook_callback_kwargs(cb, kwargs)))
+            else:
+                pending = self._ask_on_thread(cb, kwargs)
+            pending.add_done_callback(lambda done: done.cancelled() or done.exception())  # an abandoned one's too
+            try:
+                await asyncio.wait({pending}, timeout=max(0.0, deadline - asyncio.get_running_loop().time()))
+                if not pending.done():
+                    raise HookUnanswered(
+                        f"plugin '{self._hook_owner_label(hook_name, cb)}' did not answer {hook_name} within {timeout:g}s")
+                answers.append(pending.result())
+            except (Exception, SystemExit, asyncio.CancelledError) as exc:
+                if not pending.done() or isinstance(exc, HookUnanswered):  # timed out, or the caller was cancelled
+                    raise
+                self._report_hook_failure(hook_name, cb, kwargs, exc)
+                raise HookUnanswered(f"plugin '{self._hook_owner_label(hook_name, cb)}' failed {hook_name}") from exc
+            finally:
+                pending.cancel()
+        return answers
+
+    def _ask_on_thread(self, cb: Callable, kwargs: dict[str, Any]) -> asyncio.Future:
+        """A synchronous callback's answer, from a daemon thread under the caller's context. Not the loop's
+        executor: abandoned calls would use up the threads every other off-loop read needs."""
+        loop = asyncio.get_running_loop()
+        answer = loop.create_future()
+        if not _ask_threads.acquire(blocking=False):
+            answer.set_exception(HookUnanswered("too many earlier calls are still running"))
+            return answer
+
+        def settle(value: Any, error: Optional[BaseException]) -> None:
+            if not answer.done():
+                answer.set_exception(error) if error is not None else answer.set_result(value)
+
+        def run() -> None:
+            value, error = None, None
+            try:
+                value = self._invoke_hook_callback(cb, kwargs)
+            except BaseException as exc:  # health: allow BLE001 -- untrusted plugin code; handed to the waiting caller
+                error = exc if isinstance(exc, Exception) else HookUnanswered(f"{type(exc).__name__}: {exc}")
+            finally:
+                _ask_threads.release()
+            with contextlib.suppress(RuntimeError):  # the loop closed first: nobody waits
+                loop.call_soon_threadsafe(settle, value, error)
+
+        threading.Thread(target=contextvars.copy_context().run, args=(run,), name="hermes-hook-ask", daemon=True).start()
+        return answer
 
     def iter_hook_callbacks(self, hook_name: str) -> tuple[Callable, ...]:
         """Return a stable snapshot of callbacks registered for a hook."""
