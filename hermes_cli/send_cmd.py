@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+from session_keys import is_partition_token
+
 
 _USAGE_EXIT = 2
 _FAILURE_EXIT = 1
@@ -222,6 +224,10 @@ def cmd_send(args: argparse.Namespace) -> None:
             "hermes send: invalid --mention value(s): "
             f"{', '.join(invalid_mentions)}. Use a phone number or participant JID.",
             _USAGE_EXIT)
+    partition = getattr(args, "session_partition", None)
+    if partition is not None and not is_partition_token(partition):
+        _fail("hermes send: --session-partition must be 1-64 characters of A-Z, a-z, 0-9, '_' or '-', "
+              "starting with a letter or digit.", _USAGE_EXIT)
     message = _read_message_body(getattr(args, "message", None), getattr(args, "file", None))
     if message is None or not message.strip():
         _fail(
@@ -246,6 +252,8 @@ def cmd_send(args: argparse.Namespace) -> None:
     tool_args = {"action": "send", "target": target, "message": message}
     if mentions:
         tool_args["mentions"] = mentions
+    if partition is not None:
+        tool_args["session_partition"] = partition
     result = send_message_tool(tool_args)
     sys.exit(_emit_result(result, json_mode=getattr(args, "json", False), quiet=getattr(args, "quiet", False)))
 
@@ -265,6 +273,9 @@ _SEND_ARGUMENTS = (
     (("--mention",), dict(dest="mentions", action="append", default=None, metavar="PHONE_OR_JID", help=(
         "WhatsApp only: add a native participant mention. Repeat for multiple recipients; "
         "bare phone numbers are normalized to JIDs. Include each matching @<number> near the start of the message text."))),
+    (("--session-partition",), dict(dest="session_partition", default=None, metavar="TOKEN", help=(
+        "Record the sent message in this partition of the target chat, when a plugin keeps several "
+        "conversations in one chat. Without it only the chat's unpartitioned conversation records it."))),
     (("-l", "--list"), dict(dest="list_targets", action="store_true", default=False,
                             help="List available targets. Optional positional filter: `hermes send --list telegram`.")),
     (("-q", "--quiet"), dict(action="store_true", default=False, help="Suppress stdout on success (exit code only).")),
