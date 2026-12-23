@@ -33,6 +33,7 @@ class DiscordVoiceTurnRunner:
         self._guild_id = guild_id
         self._loop = loop
         self._active_user_id: int = 0
+        self._partition: Optional[str] = None  # of the last hand-off (``SessionSource.session_partition``)
         self._op_tail: Optional[Future] = None
 
     def _speaker_user_id(self) -> int:
@@ -46,7 +47,10 @@ class DiscordVoiceTurnRunner:
         user_id = self._turn_user_id()
         if not user_id:
             return None
-        return self._runner._voice_channel_source(self._adapter, self._guild_id, user_id)
+        source = self._runner._voice_channel_source(self._adapter, self._guild_id, user_id)
+        if source is not None and self._partition is not None:
+            source.session_partition = self._partition
+        return source
 
     def _session_key(self) -> Optional[str]:
         source = self._source()
@@ -86,7 +90,7 @@ class DiscordVoiceTurnRunner:
         self._active_user_id = user_id
 
         async def _submit() -> None:
-            await self._runner._handle_voice_channel_input(
+            self._partition = await self._runner._handle_voice_channel_input(
                 self._guild_id, user_id, task, consult=True, adapter=self._adapter
             )
 
