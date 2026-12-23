@@ -682,6 +682,7 @@ class GatewayGoalsMixin:
             return None, None
         if profile and not getattr(source, "profile", None):
             source.profile = profile  # session key + runtime scope of the injected turn
+        source.session_partition = route.get("session_partition")  # a field of the key like the others
         session_key = None
         with suppress(Exception):
             session_key = self._session_key_for_source(source)
