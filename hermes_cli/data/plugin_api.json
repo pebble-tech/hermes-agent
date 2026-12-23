@@ -254,6 +254,12 @@
       ]
     },
     {
+      "source": "user-guide/features/plugins.md § Plugin code inside the gateway: which of a chat's conversations the turn belongs to",
+      "entries": [
+        "hermes_cli.plugin_session:session_partition"
+      ]
+    },
+    {
       "source": "user-guide/features/plugins.md § Plugin code inside the gateway: which client sent the turn and who is attached",
       "entries": [
         "hermes_cli.plugin_session:turn_client",

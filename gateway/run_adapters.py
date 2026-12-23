@@ -36,6 +36,7 @@ from gateway.run_adapters_recovery import (
 )
 from gateway.run_shutdown import _log_suppressed
 from gateway.session import SessionSource
+from gateway.session_partition import settle_session_partition
 from hermes_cli.env_loader import resolve_home_dotenv
 from hermes_cli.observability.shared_metrics_gateway import record_platform_connect, record_platform_disconnect
 from pathlib import Path
@@ -1478,6 +1479,7 @@ class GatewayAdapterLifecycleMixin(GatewaySecondaryReconnectMixin):
         if callable(_set_reaction):
             _set_reaction(self._handle_reaction_event)
         adapter.set_topic_recovery_fn(self._recover_telegram_topic_thread_id)
+        adapter._session_partition_fn = functools.partial(settle_session_partition, self)
         _set_transfer = getattr(adapter, "set_topic_transfer_fn", None)
         if callable(_set_transfer):
             _set_transfer(self._transfer_telegram_root_dm)

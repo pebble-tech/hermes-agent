@@ -783,7 +783,7 @@ For example: `agent:main:telegram:private:123456789` for the default agent, or
 `agent:work:telegram:private:123456789` when the multiplexer routes that chat to agent `work`
 (`gateway/session.py::_session_key_namespace`; an agent literally named `main` is marked `main~`).
 
-Thread-aware platforms (Telegram forum topics, Discord threads, Slack threads) may include thread IDs in the chat_id portion. **Never construct session keys manually** — always use `build_session_key()` from `gateway/session.py`.
+Thread-aware platforms (Telegram forum topics, Discord threads, Slack threads) may include thread IDs in the chat_id portion. **Never construct session keys manually** — always use `build_session_key()` from `gateway/session.py`. When a plugin keeps several conversations in one chat, the key of each one it named, and of the error partition, ends in `:~partition=<token>`; the ordinary conversation's key does not. That marker is reserved: a chat id must not contain it. Read the partition with `session_key_partition()` / `split_session_partition()` from `session_keys.py`, never by splitting on `:`.
 
 ### Two-Level Message Guard
 

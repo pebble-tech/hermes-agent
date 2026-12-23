@@ -152,6 +152,11 @@ VALID_HOOKS: set[str] = {
     # fast-path of /new; see gateway/run.py::_interrupt_and_clear_session). Kwargs: session_key,
     # platform, reason, invalidation_reason. Return values are ignored.
     "agent_loop_stopped",
+    # resolve_session_partition: once per inbound message, at the adapter door, before its session key exists
+    # (gateway/session_partition.py). Kwargs: event. Return the name of the chat's conversation the message
+    # belongs to, or None for the unpartitioned one. Raising, answering late or an invalid name is no
+    # answer: the message goes to a reserved error conversation. Must be fast and free of side effects.
+    "resolve_session_partition",
     # Approval observers (returns ignored; veto via pre_tool_call). Kwargs: command, description, pattern_key,
     # pattern_keys, session_key, surface ("cli"|"gateway"|"smart"|"mcp-elicitation/<server>"|"mcp-trust/<server>"|
     # "vault-payment"); post_approval_response adds choice/decided_by. on_human_input_*: approval/human_input_hooks.py.
@@ -231,6 +236,9 @@ VALID_HOOKS: set[str] = {
 # Hooks whose directive the shell-hook response parser has no channel for. VALID_HOOKS doubles as
 # the shell-hook allow-list, so these are refused loudly instead of having output silently ignored.
 SHELL_UNSUPPORTED_HOOKS: set[str] = {"transform_api_error_classification", "pre_background_review", "llm_http_response"}
+
+# Ignored output would read as "no partition" here, which this hook must never mean by accident.
+SHELL_UNSUPPORTED_HOOKS |= {"resolve_session_partition"}
 
 _env_enabled = env_var_enabled  # imported by plugins/memory
 
@@ -1225,6 +1233,24 @@ async def ainvoke_hook(hook_name: str, **kwargs: Any) -> list[Any]:
     settled = getattr(get_plugin_manager(), "_sweep_finished", True)
     manager = _delivery_manager() if settled else await asyncio.to_thread(_delivery_manager)
     return await manager.ainvoke_hook(hook_name, **kwargs)
+
+
+def _settled_hook_callbacks(hook_name: str) -> tuple[PluginManager, tuple[Callable, ...]]:
+    """The active manager and its callbacks for *hook_name*, never read halfway through a sweep: a reload
+    drops every registration before it restores them. Blocks until the sweep in flight ends."""
+    manager = get_plugin_manager()
+    manager.discover_and_load()
+    with manager._discovery_lock:
+        return manager, manager.iter_hook_callbacks(hook_name)
+
+
+async def ask_hook(hook_name: str, *, timeout: float, **kwargs: Any) -> list[Any]:
+    """See :func:`hermes_cli.lifecycle.ask_hook`."""
+    now = asyncio.get_running_loop().time
+    deadline = now() + timeout
+    async with asyncio.timeout_at(deadline):  # plugins still loading, or a reload, hold the registrations
+        manager, callbacks = await asyncio.to_thread(_settled_hook_callbacks, hook_name)
+    return await manager.ask_hook(hook_name, callbacks, timeout=max(0.0, deadline - now()), **kwargs)
 
 
 def render_system_prompt_sections(

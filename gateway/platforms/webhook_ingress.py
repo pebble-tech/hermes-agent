@@ -147,6 +147,8 @@ async def admit_producer(adapter, event):
         from gateway.run_inbound_consumer import POST_ADMISSION_HOOK
         from hermes_cli.lifecycle import has_hook
         from gateway.session_ingress_live_turn import was_consumed
+        from gateway.session_partition import settle_session_partition
+        await settle_session_partition(authority.runner, event)  # before the first key of this delivery
         webhook = adapter.platform == Platform.WEBHOOK
         if not webhook:
             _check_arrival(authority, event)
@@ -282,16 +284,19 @@ async def _prepared(authority, event):
     authorization as admission, so a refused sender raises here."""
     from gateway.session_envelope import prepare_native, restore_native
     from gateway.session_ingress_media import abandon_capture, capture_lease
+    from gateway.session_partition import pin_admitted_partition
+    await pin_admitted_partition(authority, event)
     with capture_lease(authority) as scope:
         try:
             payload = await prepare_native(authority.runner, event)
         except BaseException:
             await abandon_capture(scope)
             raise
-    return payload, _principal(restore_native(payload).source)
+    return payload, native_principal(restore_native(payload).source)
 
 
-def _principal(source):
+def native_principal(source):
+    """The admission identity of *source*'s messages (``SessionAuthority._admit_native``)."""
     identity = json.dumps([source.profile, source.platform.value, source.chat_id,
                            source.thread_id, source.user_id], separators=(',', ':'))
     return 'messaging:' + identity

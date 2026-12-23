@@ -2079,6 +2079,7 @@ Every name in `hermes_cli.plugins.VALID_HOOKS` has at least one core fire site. 
 | `on_skill_lifecycle` | `tools/skill_usage.py` `_emit_skill_lifecycle` |
 | `subagent_start` | `agent/subagents/spawn.py` `_build_child_agent` |
 | `subagent_stop` | `agent/subagents/results.py` `_fire_subagent_stop_hooks` |
+| `resolve_session_partition` | `gateway/session_partition.py` `settle_session_partition`, called from `BasePlatformAdapter.handle_message` and `gateway/platforms/webhook_ingress.py` `admit_producer` |
 | `pre_gateway_dispatch` | `gateway/run_inbound_hooks.py` `GatewayInboundHooksMixin._hm_pre_gateway_dispatch_hook`; webhook and relay ingress: `gateway/platforms/webhook_ingress.py` `_admit_once` |
 | `post_gateway_admission` | `gateway/run_inbound_consumer.py` `run_post_admission_hook`; `gateway/platforms/webhook_ingress.py` `_admit_once` |
 | `agent_loop_stopped` | `gateway/run_agent_cache.py` `GatewayAgentCacheMixin._interrupt_and_clear_session`; `tui_gateway/session_lifecycle.py` `_interrupt_session_turn` |
