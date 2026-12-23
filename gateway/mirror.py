@@ -13,6 +13,7 @@ from typing import Optional
 
 from gateway.telegram_identity import known_chat_ids
 from hermes_cli.config import get_hermes_home
+from session_keys import effective_partition, is_partition_token
 
 logger = logging.getLogger(__name__)
 
@@ -37,12 +38,16 @@ def _origin_user_id(entry: dict) -> str:
 def mirror_to_session(
     platform: str, chat_id: str, message_text: str, source_label: str = "cli", thread_id: Optional[str] = None,
     user_id: Optional[str] = None, role: str = "assistant", session_id: Optional[str] = None,
+    session_partition: Optional[str] = None,
 ) -> bool:
     """Append a delivery-mirror message to the target session's SQLite transcript.
 
     Pass ``session_id`` when the caller already holds the exact session (e.g. the
     cron in_channel seed) to skip the origin scan, which drops the mirror when a bare
     target's room can't be told apart (no General/thread-1 and no flat session).
+    ``session_partition`` names which of the chat's conversations to write to; without it only the
+    unpartitioned one is found (gateway/session_partition.py), never one partition's by accident, and
+    a value no plugin can name, the error partition's included, finds none.
     Text that is NOT the agent speaking (e.g. a cron brief) must pass
     ``role="user"``: ``mirror`` metadata is dropped at the SQLite boundary, so an
     assistant-role mirror replays as a real turn and yields assistant→assistant
@@ -54,8 +59,9 @@ def mirror_to_session(
     mirrored text is the agent's own outgoing reply (a genuine assistant turn). See #2221.
     """
     try:
-        if not session_id:
-            session_id = _find_session_id(platform, str(chat_id), thread_id=thread_id, user_id=user_id)
+        if not session_id and (session_partition is None or is_partition_token(session_partition)):
+            session_id = _find_session_id(platform, str(chat_id), thread_id=thread_id, user_id=user_id,
+                                          session_partition=session_partition)
         if not session_id:
             logger.warning(
                 "Mirror: no session found for %s:%s thread=%s user=%s (explicit_id=none, origin-scan bailed)",
@@ -74,7 +80,8 @@ def mirror_to_session(
         return False
 
 
-def _find_session_id(platform: str, chat_id: str, thread_id: Optional[str] = None, user_id: Optional[str] = None) -> Optional[str]:
+def _find_session_id(platform: str, chat_id: str, thread_id: Optional[str] = None, user_id: Optional[str] = None,
+                     session_partition: Optional[str] = None) -> Optional[str]:
     """Active session_id for a platform + chat_id pair.
 
     state.db is primary; sessions.json is the pre-migration fallback.  DM keys
@@ -97,7 +104,10 @@ def _find_session_id(platform: str, chat_id: str, thread_id: Optional[str] = Non
         from persistence_assembly import open_persistence, profile_scope
         with open_persistence(profile_scope()) as store:
             for probe in probes:
-                session_id = store.routing.session_for_origin(platform=platform, chat_id=chat_ids, thread_id=probe, user_id=user_id)
+                session_id = store.routing.session_for_origin(
+                    platform=platform, chat_id=chat_ids, thread_id=probe, user_id=user_id,
+                    session_partition=session_partition,
+                )
                 if session_id:
                     return str(session_id)
     except Exception as e:
@@ -111,20 +121,23 @@ def _find_session_id(platform: str, chat_id: str, thread_id: Optional[str] = Non
     except Exception:
         return None
     for probe in probes:
-        session_id = _find_in_sessions_index(data, platform, chat_ids, probe, user_id)
+        session_id = _find_in_sessions_index(data, platform, chat_ids, probe, user_id, session_partition)
         if session_id:
             return session_id
     return None
 
 
 def _find_in_sessions_index(data: dict, platform: str, chat_ids: tuple, thread_id: str,
-                            user_id: Optional[str]) -> Optional[str]:
+                            user_id: Optional[str], session_partition: Optional[str] = None) -> Optional[str]:
     """One exact-thread lookup in the pre-migration ``sessions.json`` index."""
+    partition = effective_partition(session_partition)
+
     def _matches(entry: dict) -> bool:
         origin = entry.get("origin") or {}
         return ((origin.get("platform") or entry.get("platform", "")).lower() == platform.lower()
                 and str(origin.get("chat_id", "")) in chat_ids
-                and str(origin.get("thread_id") or "") == thread_id)
+                and str(origin.get("thread_id") or "") == thread_id
+                and effective_partition(origin.get("session_partition")) == partition)
 
     # Keys starting with "_" (e.g. the gateway's "_README") are metadata sentinels.
     candidates = [e for k, e in data.items() if not str(k).startswith("_") and isinstance(e, dict) and _matches(e)]

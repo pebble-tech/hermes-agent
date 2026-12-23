@@ -26,6 +26,8 @@ from cron.jobs import EMPTY_PAYLOAD_ERROR, job_payload_is_empty
 from cron.monitor import commit_staged_monitor_state, job_has_monitor
 from cron import scheduler_authority as authority
 from cron.scheduler_authority import journal_path
+from cron.scheduler_delivery_origin import RUN_MIRROR_FLAG
+from cron.scheduler_prompt import run_mirror
 from hermes_constants import get_hermes_home
 
 def run_pre_agent_gates(job: dict, job_id: str, job_name: str, extra_prompt: Optional[str], cancel_event,
@@ -96,6 +98,8 @@ def run_pre_agent_gates(job: dict, job_id: str, job_name: str, extra_prompt: Opt
             s.logger.info("Job '%s': script produced no output, skipping AI call.", job_name)
             s.note_cron_skipped(job)
             return (True, "", s.SILENT_MARKER, None), None, None
+        if ran_ok and (said := run_mirror(output)):
+            job[RUN_MIRROR_FLAG] = said  # crosses to the delivering side in session_cron.RUN_JOB_FLAGS
     return None, monitor_context, prerun_script
 
 
