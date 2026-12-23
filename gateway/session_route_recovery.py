@@ -28,6 +28,7 @@ from datetime import datetime
 from gateway.config import Platform
 from gateway.user_device_bridge import release_if_not_local
 from gateway.session_persistence import authority_persistence, owner_rule
+from session_keys import session_key_partition
 from persistence.authority.vocabulary import LEGACY_LOCAL_SOURCES
 
 
@@ -65,7 +66,7 @@ def _row_source(row, platform, profile):
     source = SessionSource(
         platform=platform, chat_id=str(row.chat_id), user_id=row.user_id,
         chat_type=row.chat_type or 'dm', thread_id=row.thread_id,
-        chat_name=row.display_name)
+        chat_name=row.display_name, session_partition=session_key_partition(row.session_key))
     if profile is not None:
         source.profile = profile
     return source
