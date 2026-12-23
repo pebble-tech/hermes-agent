@@ -22,6 +22,7 @@ from gateway.platforms.event import MessageEvent
 from gateway.session import SessionSource
 from gateway.session_identity import replace_source
 from persistence import TopicAlreadyLinked
+from session_keys import session_key_partition
 from utils import is_truthy_value
 
 if TYPE_CHECKING:  # string annotations only; never imported at runtime (cycle)
@@ -103,11 +104,13 @@ class GatewayTopicThreadsMixin:
     def _is_telegram_topic_lane(self, source: SessionSource) -> bool:
         """True for a user-created Telegram private-chat topic lane. Never a conversation its chat
         moved past (gateway/session_detached.py): its turns neither heal nor rewrite the topic's
-        binding, nor rename the topic, which belong to the chat's current conversation."""
+        binding, nor rename the topic, which belong to the chat's current conversation. Nor a
+        partitioned one (gateway/session_partition.py): a topic has one binding, so the unpartitioned
+        conversation keeps it."""
         from gateway.session_detached import detached_route_of
         tid = str(source.thread_id or "")
         return (
-            detached_route_of(source) is None
+            detached_route_of(source) is None and source.session_partition is None
             and self._is_telegram_dm(source) and self._telegram_topic_mode_enabled(source)
             and bool(tid) and tid not in self._TELEGRAM_GENERAL_TOPIC_IDS
         )
@@ -769,7 +772,9 @@ class GatewayTopicThreadsMixin:
             profile_name = self._telegram_topic_profile_name(source)
             if (store := self.persistence) is None or store.scope.name != profile_name:
                 raise StoreUnavailable(f"no storage handle for profile {profile_name!r}")
-            sessions = await store.aio.sessions.list_unlinked_telegram_sessions(user_id=str(source.user_id), limit=10)
+            sessions = [entry for entry in await store.aio.sessions.list_unlinked_telegram_sessions(
+                user_id=str(source.user_id), limit=10)
+                if session_key_partition(entry.session.session_key) == source.session_partition]
         except Exception:
             logger.debug("Failed to list unlinked Telegram sessions", exc_info=True)
             sessions = []
@@ -798,6 +803,8 @@ class GatewayTopicThreadsMixin:
         if str(session.source or "") != "telegram":
             return t("gateway.topic.not_telegram_session")
         if str(session.user_id or "") != str(source.user_id):
+            return t("gateway.topic.not_your_session")
+        if await self._resume_crosses_partition(source, session_id):  # ty: ignore[missing-attribute]  # GatewayRunner mixin
             return t("gateway.topic.not_your_session")
         linked = await db.routing.is_session_linked_to_topic(session_id=session_id)
         topic_profile = self._telegram_topic_profile_name(source)

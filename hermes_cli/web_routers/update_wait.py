@@ -18,7 +18,7 @@ from typing import Any, Callable, Optional
 
 from hermes_constants import get_default_hermes_root, get_hermes_home
 from persistence.core.errors import PersistenceError
-from persistence.core.keys import profile_from_session_key_namespace
+from persistence.core.keys import profile_from_session_key_namespace, split_session_partition
 from persistence_assembly import open_persistence_reader
 
 _log = logging.getLogger("hermes_cli.web_server")
@@ -55,7 +55,7 @@ def parse_session_route(session_key: Optional[str]) -> tuple[Optional[str], Opti
     """Parse ``agent:<ns>:<platform>:<chat_type>[:<chat_id>]`` into ``(profile, platform, chat_id)``."""
     if not session_key or not isinstance(session_key, str):
         return None, None, None
-    match = _SESSION_ROUTE_RE.match(session_key.strip())
+    match = _SESSION_ROUTE_RE.match(split_session_partition(session_key.strip())[0])
     if not match:
         return None, None, None
     return profile_from_session_key_namespace(match.group(1)), match.group(2), match.group(4) or None

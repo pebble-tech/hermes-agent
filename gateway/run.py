@@ -3027,11 +3027,11 @@ def _command_origin_for_source(source: Any) -> Optional[dict]:
         platform = getattr(source.platform, "value", None) or str(getattr(source, "platform", "") or "")
         chat_id = getattr(source, "chat_id", None)
         if platform and chat_id:
+            partition = getattr(source, "session_partition", None)
             return {
-                "platform": platform,
-                "chat_id": str(chat_id),
-                "chat_name": getattr(source, "chat_name", None),
-                "thread_id": getattr(source, "thread_id", None)}
+                "platform": platform, "chat_id": str(chat_id), "chat_name": getattr(source, "chat_name", None),
+                "thread_id": getattr(source, "thread_id", None),
+                **({} if partition is None else {"session_partition": partition})}
     except Exception:
         pass
     return None

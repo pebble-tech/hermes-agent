@@ -27,6 +27,7 @@ from gateway.session import SessionSource
 from gateway.session_identity import receiving_bridge_home
 from gateway.turn_setup_io import ExecutorShutdownError, run_compression_probe_io
 from gateway.whatsapp_identity import canonical_whatsapp_identifier
+from session_keys import split_session_partition
 from types import SimpleNamespace
 from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 
@@ -63,8 +64,7 @@ def _strip_slot(text: str, slot: str) -> Optional[str]:
 
 
 def _tail_has_slot(tail: str, slot: str) -> bool:
-    """True when ``tail``'s FIRST slot is ``slot`` (``tail`` is ``""`` when the key ends at the
-    chat id)."""
+    """True when ``tail``'s FIRST slot is ``slot`` (``tail`` is ``""`` when the key ends at the chat id)."""
     return _strip_slot(tail, slot) is not None
 
 
@@ -1729,7 +1729,7 @@ class GatewayBusySessionMixin:
         The namespace comes from ``own_key`` — the session store's own answer, so a named-profile
         stop matches that profile's runs and never a literal. ``_snapshot_running_agents`` already
         drops the pending sentinel (a session still being set up has no agent). Callers gate on
-        authorization; ``own_key`` is excluded. Both tiers share one call.
+        authorization; ``own_key`` is excluded, the chat's other partitions are not. Both tiers share one call.
         """
         chat_id = str(getattr(source, "chat_id", None) or "")
         if not chat_id:
@@ -1745,7 +1745,7 @@ class GatewayBusySessionMixin:
         for key in self._snapshot_running_agents():
             if key == own_key:
                 continue
-            parsed = _same_chat_key_slots(key, prefix=prefix, chat_id=chat_id, scope_id=scope_id)
+            parsed = _same_chat_key_slots(split_session_partition(key)[0], prefix=prefix, chat_id=chat_id, scope_id=scope_id)
             if parsed is not None:
                 runs.append((key, parsed[0], parsed[1]))
         return runs
