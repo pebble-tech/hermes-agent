@@ -31,6 +31,7 @@ from gateway.slash_commands_branch_thread import (
     BRANCH_THREAD_PLATFORMS, branch_dest_source, branch_thread_parent, format_thread_ref, parse_branch_args,
 )
 from gateway.slash_commands_status import history_unreadable
+from session_keys import session_key_partition
 
 logger = logging.getLogger("gateway.run")  # log-record parity with gateway/run.py
 
@@ -572,6 +573,22 @@ class GatewaySessionCommandsMixin:
             return False
         return bool(row_uid) and row_uid == caller_uid
 
+    async def _resume_crosses_partition(self, source: SessionSource, target_id: str) -> bool:
+        """Whether session *target_id* belongs to another of its chat's conversations than *source*
+        (gateway/session_partition.py). The live route decides, else the stored row; an unreadable row
+        crosses. Asked before any same-chat or same-person proof, which every partition would pass."""
+        origin = self._gateway_session_origin_for_id(target_id)
+        if isinstance(origin, SessionSource):
+            return origin.session_partition != source.session_partition
+        if (store := self.persistence) is None:  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+            return source.session_partition is not None
+        try:
+            record = await store.aio.sessions.get(target_id)
+        except Exception:
+            logger.warning("Could not read which conversation session %s belongs to", target_id, exc_info=True)
+            return True
+        return session_key_partition(record.session_key if record is not None else None) != source.session_partition
+
     async def _resume_target_allowed(self, source: SessionSource, target_id: str,
                                      allow_override: bool = False) -> bool:
         """Whether *source* may resume session *target_id* (IDOR guard for every adapter).  The live
@@ -579,6 +596,8 @@ class GatewaySessionCommandsMixin:
         closed.  Admin ``--all`` bypasses."""
         if allow_override and self._resume_caller_is_admin(source):
             return True
+        if await self._resume_crosses_partition(source, target_id):
+            return False
         # Only a real SessionSource origin decides; unresolvable/error falls through to DB scoping.
         try:
             origin = self._gateway_session_origin_for_id(target_id)
@@ -602,7 +621,8 @@ class GatewaySessionCommandsMixin:
             return True
         sid = str(row.get("id") or "")
         if source.platform == Platform.MATRIX:
-            return self._same_matrix_room(source, self._gateway_session_origin_for_id(sid))
+            return (self._same_matrix_room(source, self._gateway_session_origin_for_id(sid))
+                    and not await self._resume_crosses_partition(source, sid))
         return await self._resume_target_allowed(source, sid, allow_override=False)
 
     # ------------------------------------------------------------------ /retry, /undo
@@ -1082,6 +1102,8 @@ class GatewaySessionCommandsMixin:
         if args:
             if not source.thread_id:
                 return t("gateway.topic.restore_needs_topic")
+            if source.session_partition is not None:  # the topic's binding is not this conversation's
+                return await self._handle_resume_command(event)
             return await self._restore_telegram_topic_session(event, args)
 
         capabilities = await self._get_telegram_topic_capabilities(source)
@@ -1109,7 +1131,7 @@ class GatewaySessionCommandsMixin:
         if not source.thread_id:
             return await self._telegram_topic_root_status_message(source)
         try:
-            binding = await store.aio.routing.get_topic_binding(
+            binding = None if source.session_partition is not None else await store.aio.routing.get_topic_binding(
                 chat_id=str(source.chat_id), thread_id=str(source.thread_id),
                 profile_name=profile_name)
         except Exception:
@@ -1207,7 +1229,9 @@ class GatewaySessionCommandsMixin:
                     session_id=session_id,
                     source=source.platform.value if source.platform else "unknown",
                     user_id=source.user_id, chat_id=source.chat_id, chat_type=source.chat_type,
-                    thread_id=source.thread_id))
+                    thread_id=source.thread_id,
+                    # Without its key a partitioned row would read as the chat's unpartitioned one.
+                    session_key=session_entry.session_key if source.session_partition is not None else None))
         title_arg = event.get_command_args().strip()
         if not title_arg:
             title = await store.aio.sessions.get_title(session_id)
@@ -1299,6 +1323,10 @@ class GatewaySessionCommandsMixin:
         caller's own room (Matrix) or platform/user/chat (other adapters)."""
         if source.platform == Platform.MATRIX:
             target_origin = self._gateway_session_origin_for_id(target_id)
+            # --cross-room is open to everyone; only an admin's may also leave the caller's partition.
+            if (await self._resume_crosses_partition(source, target_id)
+                    and not (allow_cross_room and self._resume_caller_is_admin(source))):
+                return t("gateway.resume.blocked_not_owner", name=name)
             if self._same_matrix_room(source, target_origin) or allow_cross_room:
                 return None
             if target_origin is None:
