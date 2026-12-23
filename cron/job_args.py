@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Union
 
 from cron.jobs import effective_job_state
+from session_keys import session_key_partition
 
 import hermes_time
 
@@ -99,6 +100,7 @@ def _origin_from_env(
         logger.debug(
             "Cron origin captured thread_id=%s for %s:%s",
             thread_id, origin_platform, origin_chat_id)
+    partition = session_key_partition(get_session_env("HERMES_SESSION_KEY"))
     return {
         "platform": origin_platform, "chat_id": origin_chat_id,
         "chat_name": get_session_env("HERMES_SESSION_CHAT_NAME") or None, "thread_id": thread_id,
@@ -107,6 +109,8 @@ def _origin_from_env(
         # Workspace/server scope (Slack team, Discord guild...): Slack session keys embed it,
         # so a continuable cron seed built without it would never resolve a scoped reply.
         "scope_id": get_session_env("HERMES_SESSION_SCOPE_ID") or None,
+        # Which of the chat's conversations made the job: its deliveries are recorded there only.
+        **({"session_partition": partition} if partition is not None else {}),
     }
 
 

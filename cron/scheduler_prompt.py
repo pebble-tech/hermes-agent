@@ -18,11 +18,37 @@ from typing import Optional
 from agent.hook_output_spill import spill_injected
 from cron import prompt_scan
 from cron.scheduler_failure_copy import script_failure_summary
+from session_keys import is_partition_token
 from terminal_backends.terminal_scope import terminal_env
 from tools.results import DEFAULT_RESULT_SIZE_CHARS
 
 # Log-record parity with the origin module.
 logger = logging.getLogger("cron.scheduler")
+
+
+def _control_line(script_output: Optional[str]) -> dict:
+    """The JSON object a script printed as its last non-empty stdout line, ``{}`` for any other output."""
+    lines = [line for line in (script_output or "").splitlines() if line.strip()]
+    try:
+        control = json.loads(lines[-1].strip()) if lines else {}
+    except (json.JSONDecodeError, ValueError):
+        return {}
+    return control if isinstance(control, dict) else {}
+
+
+def run_mirror(script_output: Optional[str]) -> dict:
+    """What a pre-run script's control line says about recording THIS run's delivery in a session:
+    ``attach_to_session: false`` records it in none, ``session_partition`` (a token, or null for the
+    unpartitioned conversation) names the conversation, and any other value there records it in none.
+    The job's own settings decide the rest."""
+    control = _control_line(script_output)
+    said: dict = {"attach_to_session": False} if control.get("attach_to_session") is False else {}
+    if "session_partition" in control:
+        partition = control["session_partition"]
+        if partition is not None and not is_partition_token(partition):
+            return {"attach_to_session": False}
+        said["session_partition"] = partition
+    return said
 
 
 def _parse_wake_gate(script_output: str) -> bool:
@@ -32,14 +58,7 @@ def _parse_wake_gate(script_output: str) -> bool:
     Any other output (non-JSON, missing flag, gate absent, or ``wakeAgent: true``) means wake the agent
     normally. See #1232.
     """
-    stripped_lines = [line for line in (script_output or "").splitlines() if line.strip()]
-    if not stripped_lines:
-        return True
-    try:
-        gate = json.loads(stripped_lines[-1].strip())
-    except (json.JSONDecodeError, ValueError):
-        return True
-    return not isinstance(gate, dict) or gate.get("wakeAgent", True) is not False
+    return _control_line(script_output).get("wakeAgent", True) is not False
 
 
 def _prepend_context_block(prompt: str, heading: str, intro: str, body: str) -> str:

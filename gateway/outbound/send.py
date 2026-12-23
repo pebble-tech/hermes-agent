@@ -232,7 +232,8 @@ def _handle_send(args):
         if isinstance(result, dict) and result.get("success"):
             if used_home_channel:
                 result["note"] = f"Sent to {platform_name} home channel (chat_id: {chat_id})"
-            if mirror_text and _mirror_sent_message(platform_name, chat_id, mirror_text, thread_id):
+            named = {key: args[key] for key in ("session_partition",) if args.get(key) is not None}
+            if mirror_text and _mirror_sent_message(platform_name, chat_id, mirror_text, thread_id, **named):
                 result["mirrored"] = True
             if media_dropped:
                 # The text went out but an attachment the caller asked for did not: a script reading
@@ -392,15 +393,16 @@ def _slack_dm_chat_id(pconfig, chat_id):
     return run_async(_resolve_slack_user_target(pconfig.token, dm_target))
 
 
-def _mirror_sent_message(platform_name, chat_id, mirror_text, thread_id):
-    """Best-effort mirror of the sent message into the target's gateway session."""
+def _mirror_sent_message(platform_name, chat_id, mirror_text, thread_id, **named):
+    """Best-effort mirror of the sent message into the target's gateway session; *named* is the
+    ``session_partition`` the caller asked for, if any."""
     try:
         from gateway.mirror import mirror_to_session
         from gateway.session_context import get_session_env
         return bool(mirror_to_session(
             platform_name, chat_id, mirror_text, thread_id=thread_id,
             source_label=get_session_env("HERMES_SESSION_PLATFORM", "cli"),
-            user_id=get_session_env("HERMES_SESSION_USER_ID", "") or None))
+            user_id=get_session_env("HERMES_SESSION_USER_ID", "") or None, **named))
     except Exception:
         return False
 

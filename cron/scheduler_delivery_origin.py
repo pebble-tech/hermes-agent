@@ -1,8 +1,24 @@
-"""Relay egress discriminators a cron fire carries from its persisted job origin."""
+"""What a cron fire's delivery carries from its persisted job origin: the relay egress discriminators
+and the conversation of the chat that records it."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
+
+# Transient ``job`` key: ``cron.scheduler_prompt.run_mirror`` of this run's pre-run script.
+RUN_MIRROR_FLAG = "_run_mirror"
+
+
+def run_detached(job: dict) -> bool:
+    """Whether this run's script asked for its delivery to be recorded in no session."""
+    return (job.get(RUN_MIRROR_FLAG) or {}).get("attach_to_session") is False
+
+
+def mirror_partition(job: dict, origin: Optional[dict]) -> Optional[str]:
+    """The partition of the target chat whose session records the delivery: the one this run's script
+    named, else the one the job was created in when the target is that chat (*origin*, else None)."""
+    said = job.get(RUN_MIRROR_FLAG) or {}
+    return said["session_partition"] if "session_partition" in said else (origin or {}).get("session_partition")
 
 
 def stamp_origin_discriminators(t: Any, route_metadata: dict, media_metadata: dict) -> None:

@@ -1590,6 +1590,19 @@ print(json.dumps({"wakeAgent": True, "context": {"new_issues": latest - prev}}))
 
 When `wakeAgent` is omitted, the default is `true` (wake the agent as usual).
 
+#### Which conversation records a delivery
+
+When a delivery is also recorded in the target chat's session (`attach_to_session` or `cron.mirror_delivery`) and a plugin keeps [several conversations in one chat](./hooks.md#resolve_session_partition), a job created inside a partition a plugin named records its deliveries to that chat in that partition. A job created in the error partition records a delivery only when that delivery starts a session of its own (`cron_continuable_surface`), otherwise in no conversation. Every other delivery is recorded only in the chat's unpartitioned conversation. The same final line of the pre-check script can decide it for one run:
+
+| Key | Effect on this run |
+|-----|--------------------|
+| `"attach_to_session": false` | Record this run's delivery in no conversation, whatever the job and the global setting say. This includes the session that `cron_continuable_surface: in_channel` seeds, which the job's own `attach_to_session: false` does not stop. Any other value is ignored: a script cannot turn recording on. |
+| `"session_partition": "<token>"` | Record the delivery in this partition of the target chat; `null` means the unpartitioned conversation. With a value that is not a valid token, the delivery is recorded in no conversation. |
+
+```text
+{"wakeAgent": true, "session_partition": "project-b"}
+```
+
 #### Recipes: cheap pre-run gates
 
 The `wakeAgent` gate gives you a $0 way to decide whether a scheduled job should spend any LLM tokens at all. Three patterns cover most use cases.
