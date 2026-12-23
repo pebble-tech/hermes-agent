@@ -157,9 +157,10 @@ CRON_SESSION_READ_ONLY_SURFACE = {'layer': 'gateway', 'code': 'cron_session_read
 
 # Run-side verdicts run_job stamps on the job dict for the firing scheduler's bookkeeping tail
 # (cron/quota_hold.py parks past a closed usage window; cron/unreachable_retry.py re-runs a
-# never-reached model or a turn the locked store stopped before any tool ran). They cross the
+# never-reached model or a turn the locked store stopped before any tool ran; the last one is what the
+# pre-run script said about recording the delivery, cron/scheduler_delivery_origin.py). They cross the
 # authority boundary inside the cron result.
-RUN_JOB_FLAGS = ('_model_unreachable', '_session_storage_busy', '_quota_hold_seconds')
+RUN_JOB_FLAGS = ('_model_unreachable', '_session_storage_busy', '_quota_hold_seconds', '_run_mirror')
 
 
 async def operation(authority, name, params, actor=None):
