@@ -1,6 +1,6 @@
 """The routing-entry rules the store applies when a branch or a reset publishes a local route: the message source, the routing-index entry and its JSON codec, the session key and the clock.
 
-``Platform`` has no plugin-platform lookup (it reads no plugin registry or manifest), so only a member's exact value converts to a ``Platform``. ``build_session_key`` and ``_canonical_participant`` read no WhatsApp bridge mapping files, so a WhatsApp source keys by its ids as given. No ``from __future__ import annotations``: the dataclass field types are evaluated objects, not strings. Standard library only.
+``Platform`` has no plugin-platform lookup (it reads no plugin registry or manifest), so only a member's exact value converts to a ``Platform``. ``build_session_key`` and ``_canonical_participant`` read no WhatsApp bridge mapping files, so a WhatsApp source keys by its ids as given. No ``from __future__ import annotations``: the dataclass field types are evaluated objects, not strings. Standard library and the persistence contract's session-key grammar only.
 """
 
 import logging
@@ -9,6 +9,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Optional
 
+from persistence.core.keys import effective_partition, partitioned_session_key
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,12 @@ class SessionSource:
     # (gateway/session_detached.py). It replaces the chat's key, so nothing keyed by route reaches
     # the chat's current conversation, and delivery goes nowhere.
     detached_route: Optional[str] = field(default=None, repr=False, compare=False)
+    # The conversation of this chat the message belongs to, when a plugin keeps several in one chat
+    # (``resolve_session_partition``). Opaque; None is the chat's unpartitioned conversation.
+    session_partition: Optional[str] = None
+    # Wire-INVISIBLE: ``session_partition`` is already decided, None included, so a replay of the same
+    # event is not asked about again.
+    session_partition_settled: bool = field(default=False, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         # Mirror scope_id/guild_id onto each other (scope_id wins) so readers of EITHER agree.
@@ -110,6 +117,7 @@ class SessionSource:
             self.scope_id = self.guild_id
         elif self.scope_id is not None:
             self.guild_id = self.scope_id
+        self.session_partition = effective_partition(self.session_partition)
 
     @staticmethod
     def _describe(chat_type: str, user_label: str, chat_label: str) -> str:
@@ -131,7 +139,7 @@ class SessionSource:
     _ALWAYS_FIELDS = ("chat_id", "chat_name", "chat_type", "user_id", "user_name", "thread_id", "chat_topic")
     _OPTIONAL_PRE_SCOPE = ("user_id_alt", "chat_id_alt")
     _OPTIONAL_POST_SCOPE = ("parent_chat_id", "message_id", "profile")
-    _OPTIONAL_TAIL = ("auto_thread_initial_name", "prospective_thread_id")
+    _OPTIONAL_TAIL = ("auto_thread_initial_name", "prospective_thread_id", "session_partition")
 
     def to_dict(self) -> dict[str, Any]:
         d = {"platform": self.platform.value}
@@ -454,4 +462,4 @@ def build_session_key(
     user_part = [str(participant_id)] if isolate_user and participant_id else []
     thread_part = [thread_id] if thread_id else []
     parts += user_part + thread_part if is_dm else thread_part + user_part
-    return ":".join(str(part) for part in parts)
+    return partitioned_session_key(":".join(str(part) for part in parts), source.session_partition)

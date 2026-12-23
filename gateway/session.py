@@ -27,7 +27,8 @@ from gateway.session_routing_state import RoutingIndexState
 from gateway.session_lifecycle import SessionLifecycleMixin, _iso, _new_session_id, _now, _parse_iso
 from gateway.session_transcript import SessionTranscriptMixin
 # Inverse of _session_key_namespace, defined in the neutral session_keys module (storage must not import gateway).
-from session_keys import profile_from_session_key_namespace
+from session_keys import (
+    effective_partition, partitioned_session_key, profile_from_session_key_namespace, split_session_partition)
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +115,12 @@ class SessionSource:
     # (gateway/session_detached.py). It replaces the chat's key, so nothing keyed by route reaches
     # the chat's current conversation, and delivery goes nowhere.
     detached_route: Optional[str] = field(default=None, repr=False, compare=False)
+    # The conversation of this chat the message belongs to, when a plugin keeps several in one chat
+    # (``resolve_session_partition``). Opaque; None is the chat's unpartitioned conversation.
+    session_partition: Optional[str] = None
+    # Wire-INVISIBLE: ``session_partition`` is already decided, None included, so a replay of the same
+    # event is not asked about again.
+    session_partition_settled: bool = field(default=False, init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         # Mirror scope_id/guild_id onto each other (scope_id wins) so readers of EITHER agree.
@@ -121,6 +128,7 @@ class SessionSource:
             self.scope_id = self.guild_id
         elif self.scope_id is not None:
             self.guild_id = self.scope_id
+        self.session_partition = effective_partition(self.session_partition)
 
     @staticmethod
     def _describe(chat_type: str, user_label: str, chat_label: str) -> str:
@@ -142,7 +150,7 @@ class SessionSource:
     _ALWAYS_FIELDS = ("chat_id", "chat_name", "chat_type", "user_id", "user_name", "thread_id", "chat_topic")
     _OPTIONAL_PRE_SCOPE = ("user_id_alt", "chat_id_alt")
     _OPTIONAL_POST_SCOPE = ("parent_chat_id", "message_id", "profile")
-    _OPTIONAL_TAIL = ("auto_thread_initial_name", "prospective_thread_id")
+    _OPTIONAL_TAIL = ("auto_thread_initial_name", "prospective_thread_id", "session_partition")
 
     def to_dict(self) -> dict[str, Any]:
         d = {"platform": self.platform.value}
@@ -759,7 +767,8 @@ def build_session_key(
     Slack ``scope_id`` precedes chat ids (Discord guild scope is deliberately NOT added, for key
     compatibility). DMs are isolated per chat_id, falling back to the sender id, then to one
     session per platform. Groups add the participant id only when ``group_sessions_per_user`` and
-    not in a thread (threads are shared unless ``thread_sessions_per_user``).
+    not in a thread (threads are shared unless ``thread_sessions_per_user``). A partitioned source's
+    key ends in its partition (``persistence.core.keys``).
     """
     if detached := detached_route_of(source):
         return detached
@@ -795,7 +804,7 @@ def build_session_key(
     user_part = [str(participant_id)] if isolate_user and participant_id else []
     thread_part = [thread_id] if thread_id else []
     parts += user_part + thread_part if is_dm else thread_part + user_part
-    return ":".join(str(part) for part in parts)
+    return partitioned_session_key(":".join(str(part) for part in parts), getattr(source, "session_partition", None))
 
 
 # Slack types its ids by first letter: workspace ``T`` (``E`` for an Enterprise org), channel/DM
@@ -834,12 +843,14 @@ def parse_session_key(session_key: str) -> Optional[dict]:
     chat id may be a user_id, not a thread_id, so ``thread_id`` is reported only for ``dm`` and
     ``thread`` chat types, and for a Slack group whose suffix is a ``thread_ts``. Named profiles
     are reported as ``profile``; ``main`` keys keep their historical shape exactly (no ``profile``
-    key) so equality assertions on parsed dicts stay stable.
+    key) so equality assertions on parsed dicts stay stable; ``session_partition`` is likewise reported
+    only for a partitioned key.
     """
     # Named-profile ids never contain ``:``, so the namespace slot is unambiguous.
     from hermes_constants import PROFILE_ID_RE
 
-    parts = session_key.split(":")
+    base, partition = split_session_partition(session_key)
+    parts = base.split(":")
     if not (
         len(parts) >= 5
         and parts[0] == "agent"
@@ -857,6 +868,8 @@ def parse_session_key(session_key: str) -> Optional[dict]:
         or (parts[2] == Platform.SLACK.value and _SLACK_THREAD_TS_RE.match(parts[chat_at + 1]))
     ):
         result["thread_id"] = parts[chat_at + 1]
+    if partition is not None:
+        result["session_partition"] = partition
     return result
 
 
