@@ -124,6 +124,11 @@ name: Sync upstream
 #   inbound message, and the partition becomes part of the session key (KAI-342).
 #   Off until a plugin registers the hook. Fork-only. Added 2026-12-23.
 #
+#   fix/moonshot-additional-properties-any → on Moonshot/Kimi models, an empty
+#   `additionalProperties` schema (any value allowed) is sent as `true`, so
+#   numbers and arrays in free-form tool objects are not turned into strings.
+#   Carries upstream #179626 (open). Added 2026-12-30.
+#
 #   fix/whatsapp-current-wa-version (upstream #136853 + fork source order)
 #   added 2026-12-01 and dropped the same day: upstream 0f30988f2b asks Baileys'
 #   list and web.whatsapp.com together and uses the highest build, which fixes
@@ -260,7 +265,8 @@ env:
   #   #108072, #161031, #168727).
   # - carry/fix/whatsapp-no-silent-inbound-loss is independent (fork-only).
   # - carry/feature/session-partition is independent (fork-only).
-  FEATURE_BRANCHES: "carry/fix/busy-path-pre-gateway-dispatch-upstream carry/feature/end-turn-tool-contract-upstream carry/fix/undelivered-tool-call-content carry/fix/telegram-forum-topic-reply-anchor carry/feat/compression-summary-instructions carry/feat/telegram-plugin-callback-handlers carry/fix/opencode-go-reasoning-effort-coverage carry/fix/cancelled-turn-interrupts-agent carry/feat/web-search-depth carry/feat/transform-inbound-media carry/feature/batched-raw-messages carry/feature/cron-notice-before-transform carry/feature/opencode-go-tool-images carry/fix/systemd-stop-timeout-scope carry/fix/whatsapp-no-silent-inbound-loss carry/feature/session-partition"
+  # - carry/fix/moonshot-additional-properties-any is independent (PR #179626).
+  FEATURE_BRANCHES: "carry/fix/busy-path-pre-gateway-dispatch-upstream carry/feature/end-turn-tool-contract-upstream carry/fix/undelivered-tool-call-content carry/fix/telegram-forum-topic-reply-anchor carry/feat/compression-summary-instructions carry/feat/telegram-plugin-callback-handlers carry/fix/opencode-go-reasoning-effort-coverage carry/fix/cancelled-turn-interrupts-agent carry/feat/web-search-depth carry/feat/transform-inbound-media carry/feature/batched-raw-messages carry/feature/cron-notice-before-transform carry/feature/opencode-go-tool-images carry/fix/systemd-stop-timeout-scope carry/fix/whatsapp-no-silent-inbound-loss carry/feature/session-partition carry/fix/moonshot-additional-properties-any"
   PLUGIN_REPO: pebble-tech/hermes-plugin-gateway-policy
   # Workflows allowed to run on this fork. Two mechanisms use this list:
   # - Strip: the rebuild step removes every other workflow file from integration
