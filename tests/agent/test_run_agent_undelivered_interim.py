@@ -315,6 +315,27 @@ class TestUndeliveredInterimMarker:
         else:
             assert "api_content" not in assistant_msg
 
+    def test_cron_onlooker_interim_does_not_suppress_marker(self, agent):
+        """Cron session viewers wire interim for watchers only (onlooker delta); marking must match an unwatched run."""
+        from agent.turn_tool_round import UNDELIVERED_INTERIM_MARKER, mark_undelivered_interim
+
+        def _delta(_text):
+            return None
+
+        _delta.onlooker = True  # ty: ignore[missing-attribute]
+        agent.interim_assistant_callback = lambda *_a, **_k: None
+        agent.stream_delta_callback = _delta
+        text = "First the tides."
+        assistant_message = _mock_assistant_msg(
+            content=text, tool_calls=[_mock_tool_call(call_id="c1")]
+        )
+        assistant_msg = agent._build_assistant_message(assistant_message, "tool_calls")
+
+        assert mark_undelivered_interim(
+            agent, assistant_message=assistant_message, assistant_msg=assistant_msg
+        )
+        assert assistant_msg["api_content"] == f"{text}\n\n{UNDELIVERED_INTERIM_MARKER}"
+
     @pytest.mark.parametrize(
         ("text", "marked"),
         [("", False), ("  \n\t ", False), ("On it.", True), ("Let me check the stock first.", True)],
