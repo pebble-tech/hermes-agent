@@ -2748,7 +2748,7 @@ _gateway_runner_ref: Callable[[], Optional[Any]] = lambda: None
 
 from gateway.run_final_reply import (
     _empty_sentinel_user_message, _end_turn_batch_stays_silent, _is_gateway_hidden_reasoning_incomplete_turn,
-    _is_synthetic_empty_terminal_response,
+    _is_synthetic_empty_terminal_response, _should_clear_resume_pending_after_turn,
 )
 
 
