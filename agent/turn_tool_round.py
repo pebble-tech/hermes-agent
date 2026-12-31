@@ -411,8 +411,14 @@ def mark_undelivered_interim(agent: Any, *, assistant_message: Any, assistant_ms
     returns its prose as the turn's ``final_response``. The end_turn flag
     is set by ``stage_tool_call_message`` only when the end_turn carry is present; without it
     the attribute is absent and the check is a no-op."""
-    if getattr(agent, "interim_assistant_callback", None) is not None:
-        return False
+    interim = getattr(agent, "interim_assistant_callback", None)
+    if interim is not None:
+        # Cron session viewers wire interim + an onlooker delta (``cron.session_events``): the
+        # callback publishes progress to watchers and must not change marking or wire parity with
+        # an unwatched run (``test_cron_session_events``).
+        display = getattr(agent, "stream_delta_callback", None)
+        if getattr(display, "onlooker", False) is not True:
+            return False
     if getattr(agent, "_last_tool_calls_all_end_turn", False) is True:
         return False
     if (
