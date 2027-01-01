@@ -333,9 +333,9 @@ def inner(args) -> int:
 
     upstream_bundle_names = native._bundle_package_names
 
-    def bundle_package_names() -> list[str]:
+    def bundle_package_names(*args, **kwargs) -> list[str]:
         calls["tool-selection"] += 1
-        names = upstream_bundle_names()
+        names = upstream_bundle_names(*args, **kwargs)
         dropped = [name for name in names if excluded_tool(name)]
         kept = [name for name in names if not excluded_tool(name)]
         required = [name for name in dropped if not get_package(name).optional]
